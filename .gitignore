@@ -1,10 +1,13 @@
+# Environnement & secrets
+.env
+.venv/
+venv/
+env/
+
 # Python
 __pycache__/
 *.py[cod]
 *$py.class
-.venv/
-venv/
-env/
 
 # Données téléchargées et générées (lourdes ou temporaires)
 data/raw/
