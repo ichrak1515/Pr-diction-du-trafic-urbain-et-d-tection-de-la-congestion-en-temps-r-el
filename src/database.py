@@ -63,12 +63,12 @@ def wait_for_postgres(max_retries: int = 15, delay_seconds: int = 2) -> None:
     )
 
 
-def initialize_database() -> None:
+def initialize_database(max_retries: int = 15) -> None:
     """
     Exécute le script `sql/init.sql` pour garantir l'existence des tables et index,
     que PostgreSQL soit lancé via Docker ou en local.
     """
-    wait_for_postgres()
+    wait_for_postgres(max_retries=max_retries)
     if not SQL_INIT_PATH.exists():
         raise FileNotFoundError(f"Script SQL d'initialisation introuvable : {SQL_INIT_PATH}")
 

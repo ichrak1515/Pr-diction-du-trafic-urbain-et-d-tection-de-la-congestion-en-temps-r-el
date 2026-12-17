@@ -19,6 +19,7 @@ from pyspark.sql.types import (
 from config.config import (
     RAW_DATA_DIR,
     SPARK_APP_NAME,
+    SPARK_DRIVER_MEMORY,
     SPARK_MASTER,
     SPARK_SHUFFLE_PARTITIONS,
     UCI_DOWNLOAD_URL,
@@ -33,6 +34,7 @@ def create_spark_session(app_name: str = SPARK_APP_NAME) -> SparkSession:
     spark = (
         SparkSession.builder.appName(app_name)
         .master(SPARK_MASTER)
+        .config("spark.driver.memory", SPARK_DRIVER_MEMORY)
         .config("spark.sql.shuffle.partitions", SPARK_SHUFFLE_PARTITIONS)
         .getOrCreate()
     )

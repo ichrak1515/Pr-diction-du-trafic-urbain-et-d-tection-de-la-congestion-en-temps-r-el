@@ -21,7 +21,11 @@ from config.config import (
     TARGET_CLASSIFICATION_COL,
     TARGET_REGRESSION_COL,
 )
-from src.evaluation import compute_confusion_matrix, evaluate_classification
+from src.evaluation import (
+    compute_confusion_matrix,
+    evaluate_classification,
+    save_spark_model,
+)
 from src.preprocessing import build_feature_stages
 
 INTERMEDIATE_ML_COLS = [
@@ -174,12 +178,12 @@ def train_and_evaluate_congestion_models(
             )
 
         model_path = MODELS_DIR / "classification" / name
-        model.write().overwrite().save(str(model_path))
+        save_spark_model(model, model_path)
 
     best_name = max(results, key=lambda m: results[m]["f1"])
     best_model = trained_pipelines[best_name]
     best_path = MODELS_DIR / "classification" / "best_model"
-    best_model.write().overwrite().save(str(best_path))
+    save_spark_model(best_model, best_path)
 
     # Sauvegarde des seuils pour la réutilisation en streaming ou interprétation
     thresholds_info = {

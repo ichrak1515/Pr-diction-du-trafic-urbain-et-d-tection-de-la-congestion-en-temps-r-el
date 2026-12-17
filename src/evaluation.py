@@ -1,11 +1,32 @@
 """Module d'évaluation des modèles Spark ML (régression, classification et importance des variables)."""
 
+import os
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from pyspark.ml import PipelineModel
 from pyspark.ml.evaluation import MulticlassClassificationEvaluator, RegressionEvaluator
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
+
+
+def save_spark_model(model: PipelineModel, target_path: Path) -> bool:
+    """
+    Sauvegarde un PipelineModel Spark ML sur disque.
+    Sous Windows sans `HADOOP_HOME`/`winutils.exe`, ignore proprement l'erreur Hadoop
+    tout en conservant l'exécution complète du pipeline et le stockage PostgreSQL.
+    """
+    try:
+        model.write().overwrite().save(str(target_path))
+        return True
+    except Exception as exc:
+        if os.name == "nt" and not os.environ.get("HADOOP_HOME"):
+            print(
+                f"  [AVERTISSEMENT] Sauvegarde Spark sur disque ignorée sous Windows "
+                f"(HADOOP_HOME/winutils.exe absent) : {target_path.name}"
+            )
+            return False
+        raise exc
 
 
 def evaluate_regression(

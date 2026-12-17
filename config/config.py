@@ -30,6 +30,7 @@ RAW_CSV_PATH = ROOT_CSV_PATH if ROOT_CSV_PATH.exists() else (RAW_DATA_DIR / RAW_
 SPARK_APP_NAME = os.getenv("SPARK_APP_NAME", "MetroTrafficPredictionAndCongestion")
 SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 SPARK_SHUFFLE_PARTITIONS = os.getenv("SPARK_SHUFFLE_PARTITIONS", "8")
+SPARK_DRIVER_MEMORY = os.getenv("SPARK_DRIVER_MEMORY", "4g")
 
 # Configuration PostgreSQL (pilotée par variables d'environnement, sans secrets hardcodés)
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")

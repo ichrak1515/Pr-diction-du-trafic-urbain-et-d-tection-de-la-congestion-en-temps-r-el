@@ -67,7 +67,7 @@ def build_confusion_df(conf_list: list) -> pd.DataFrame:
 db_connected = True
 db_error_msg = ""
 try:
-    initialize_database()
+    initialize_database(max_retries=1)
     db_stats: Dict[str, Any] = get_traffic_overview_stats()
     eda_data: Optional[Dict[str, Any]] = get_analytics_artifact("eda_summary")
     split_data: Optional[Dict[str, Any]] = get_analytics_artifact("split_metadata")

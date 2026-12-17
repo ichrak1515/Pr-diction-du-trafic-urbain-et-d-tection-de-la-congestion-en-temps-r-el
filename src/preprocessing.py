@@ -1,6 +1,8 @@
 """Partie 2 : Préparation des données et construction du pipeline de features Spark ML."""
 
 import math
+import os
+import shutil
 from typing import List, Tuple
 
 from pyspark.ml.feature import Imputer, OneHotEncoder, StandardScaler, StringIndexer, VectorAssembler
@@ -199,20 +201,38 @@ def save_prepared_splits(
     du jeu de test en CSV pour alimenter le simulateur de streaming (partie optionnelle).
     """
     PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    train_df.write.mode("overwrite").parquet(str(PROCESSED_DATA_DIR / "train.parquet"))
-    test_df.write.mode("overwrite").parquet(str(PROCESSED_DATA_DIR / "test.parquet"))
-
-    # Sauvegarde des observations futures brutes (sans fuite) pour la simulation temps réel
     test_timestamps = test_df.select("date_time").distinct()
     raw_test_stream = (
         raw_df.join(test_timestamps, on="date_time", how="inner")
         .dropDuplicates(["date_time"])
         .orderBy("date_time")
     )
-    (
-        raw_test_stream.coalesce(1)
-        .write.mode("overwrite")
-        .option("header", "true")
-        .csv(str(PROCESSED_DATA_DIR / "test_stream_source_csv"))
-    )
-    print(f"[PREPROCESSING] Jeux train/test sauvegardés dans : {PROCESSED_DATA_DIR}")
+
+    use_pandas_fallback = os.name == "nt" and not os.environ.get("HADOOP_HOME")
+    if not use_pandas_fallback:
+        try:
+            train_df.write.mode("overwrite").parquet(str(PROCESSED_DATA_DIR / "train.parquet"))
+            test_df.write.mode("overwrite").parquet(str(PROCESSED_DATA_DIR / "test.parquet"))
+            (
+                raw_test_stream.coalesce(1)
+                .write.mode("overwrite")
+                .option("header", "true")
+                .csv(str(PROCESSED_DATA_DIR / "test_stream_source_csv"))
+            )
+            print(f"[PREPROCESSING] Jeux train/test sauvegardés dans : {PROCESSED_DATA_DIR}")
+            return
+        except Exception as exc:
+            if os.name != "nt":
+                raise
+            print(f"[PREPROCESSING] Repli pandas pour la sauvegarde locale Windows ({exc})")
+
+    # Repli sans winutils.exe sous Windows (supprimer d'éventuels dossiers Spark partiels)
+    for target_name, df_part in (("train.parquet", train_df), ("test.parquet", test_df)):
+        target_path = PROCESSED_DATA_DIR / target_name
+        if target_path.is_dir():
+            shutil.rmtree(target_path, ignore_errors=True)
+        df_part.toPandas().to_parquet(target_path, index=False)
+    stream_csv_dir = PROCESSED_DATA_DIR / "test_stream_source_csv"
+    stream_csv_dir.mkdir(parents=True, exist_ok=True)
+    raw_test_stream.toPandas().to_csv(stream_csv_dir / "part-00000.csv", index=False)
+    print(f"[PREPROCESSING] Jeux train/test sauvegardés (mode Windows) dans : {PROCESSED_DATA_DIR}")

@@ -1,3 +1,4 @@
+
 """Partie 3 : Prédiction du volume de trafic par régression avec Spark ML."""
 
 import json
@@ -9,7 +10,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from config.config import MODELS_DIR, OUTPUTS_DIR, SEED, TARGET_REGRESSION_COL
-from src.evaluation import evaluate_regression
+from src.evaluation import evaluate_regression, save_spark_model
 from src.preprocessing import build_feature_stages
 
 
@@ -90,13 +91,13 @@ def train_and_evaluate_regression_models(
 
         # Sauvegarde individuelle de chaque modèle
         model_path = MODELS_DIR / "regression" / name
-        model.write().overwrite().save(str(model_path))
+        save_spark_model(model, model_path)
 
     # Sélection du meilleur modèle basée uniquement sur les métriques mesurées (RMSE minimal)
     best_name = min(results, key=lambda m: results[m]["rmse"])
     best_model = trained_pipelines[best_name]
     best_path = MODELS_DIR / "regression" / "best_model"
-    best_model.write().overwrite().save(str(best_path))
+    save_spark_model(best_model, best_path)
 
     print(
         f"\n[REGRESSION] Meilleur modèle retenu (RMSE minimal) : {best_name} "
