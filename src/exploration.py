@@ -137,10 +137,79 @@ def run_exploratory_analysis(df: DataFrame, save_summary: bool = True) -> Dict[s
 
     # Histogramme par tranches de 1000 véhicules/heure
     print("\n--- Distribution par tranches de 1000 véhicules/heure ---")
-    df.withColumn(
-        "volume_bin",
-        (F.floor(F.col("traffic_volume") / 1000) * 1000).cast("int"),
-    ).groupBy("volume_bin").count().orderBy("volume_bin").show(10, truncate=False)
+    volume_bins_df = (
+        df.withColumn(
+            "volume_bin",
+            (F.floor(F.col("traffic_volume") / 1000) * 1000).cast("int"),
+        )
+        .groupBy("volume_bin")
+        .count()
+        .orderBy("volume_bin")
+    )
+    volume_bins_df.show(10, truncate=False)
+
+    # Données structurées pour le dashboard (sans valeurs inventées)
+    hourly_profile = [
+        {
+            "hour": int(r["hour"]),
+            "nb_obs": int(r["nb_obs"]),
+            "avg_traffic": float(r["avg_traffic"]),
+            "std_traffic": float(r["std_traffic"] or 0.0),
+        }
+        for r in hourly_rows.collect()
+        if r["hour"] is not None
+    ]
+    dow_profile = [
+        {
+            "day_of_week": int(r["day_of_week"]),
+            "nb_obs": int(r["nb_obs"]),
+            "avg_traffic": float(r["avg_traffic"]),
+        }
+        for r in dow_rows.collect()
+        if r["day_of_week"] is not None
+    ]
+    monthly_profile = [
+        {
+            "month": int(r["month"]),
+            "avg_traffic": float(r["avg_traffic"]),
+        }
+        for r in (
+            df_time.groupBy("month")
+            .agg(F.round(F.avg("traffic_volume"), 2).alias("avg_traffic"))
+            .orderBy("month")
+            .collect()
+        )
+        if r["month"] is not None
+    ]
+    weather_distribution = [
+        {
+            "weather_main": str(r["weather_main"]),
+            "count": int(r["count"]),
+        }
+        for r in (
+            df.groupBy("weather_main")
+            .count()
+            .orderBy(F.desc("count"))
+            .collect()
+        )
+    ]
+    volume_histogram = [
+        {
+            "volume_bin": int(r["volume_bin"]),
+            "count": int(r["count"]),
+        }
+        for r in volume_bins_df.collect()
+        if r["volume_bin"] is not None
+    ]
+    descriptive_stats = [
+        row.asDict()
+        for row in df.select(
+            "temp", "rain_1h", "snow_1h", "clouds_all", "traffic_volume"
+        )
+        .describe()
+        .collect()
+    ]
+    sample_rows = [row.asDict() for row in df.limit(20).collect()]
 
     summary = {
         "row_count": row_count,
@@ -153,6 +222,13 @@ def run_exploratory_analysis(df: DataFrame, save_summary: bool = True) -> Dict[s
         "min_date_time": str(time_bounds["min_ts"]),
         "max_date_time": str(time_bounds["max_ts"]),
         "traffic_volume_quantiles": quantile_dict,
+        "descriptive_stats": descriptive_stats,
+        "hourly_profile": hourly_profile,
+        "day_of_week_profile": dow_profile,
+        "monthly_profile": monthly_profile,
+        "weather_distribution": weather_distribution,
+        "volume_histogram": volume_histogram,
+        "sample_rows": sample_rows,
     }
 
     if save_summary:

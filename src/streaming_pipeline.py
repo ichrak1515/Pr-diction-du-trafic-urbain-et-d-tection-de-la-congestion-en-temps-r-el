@@ -1,12 +1,16 @@
 """
 Partie 5 (OPTIONNELLE) : Traitement en temps réel avec Apache Spark Structured Streaming.
 
-Ce module lit en continu les nouveaux fichiers déposés dans `data/streaming_input/`,
-applique les mêmes transformations déterministes que le mode batch, exécute les modèles
-Spark ML entraînés (régression + classification) et affiche/sauvegarde les alertes.
+Flux temps réel :
+Simulation (CSV) -> Spark Structured Streaming -> Preprocessing ->
+Prédiction volume + Détection congestion -> Enregistrement PostgreSQL
 """
 
-from pyspark.ml import PipelineModel
+import json
+import time
+from typing import Optional, Tuple
+
+from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from config.config import (
@@ -17,44 +21,58 @@ from config.config import (
     STREAMING_OUTPUT_DIR,
     ensure_directories,
 )
+from src.congestion_detection import (
+    INTERMEDIATE_ML_COLS,
+    detect_congestion_levels,
+    load_best_classification_model,
+)
 from src.data_loader import create_spark_session, get_raw_traffic_schema
+from src.database import initialize_database, insert_traffic_data
 from src.preprocessing import extract_features
-
-INTERMEDIATE_ML_COLS = [
-    "weather_main_idx",
-    "weather_main_ohe",
-    "raw_features",
-    "features",
-]
+from src.traffic_prediction import load_best_regression_model, predict_traffic_volume
 
 
-def run_streaming_pipeline(output_mode: str = "console") -> None:
+def _load_optional_thresholds() -> Optional[Tuple[float, float]]:
+    """Charge les seuils de congestion (q_low, q_high) s'ils ont été générés."""
+    thresh_path = MODELS_DIR / "classification" / "congestion_thresholds.json"
+    if not thresh_path.exists():
+        return None
+    with open(thresh_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return float(data["q_low"]), float(data["q_high"])
+
+
+def _wait_for_models(poll_seconds: int = 5) -> None:
+    """Attend que les modèles entraînés soient disponibles (utile dans Docker)."""
+    reg_path = MODELS_DIR / "regression" / "best_model"
+    cls_path = MODELS_DIR / "classification" / "best_model"
+    while not reg_path.exists() or not cls_path.exists():
+        print(
+            "[STREAMING] En attente des modèles Spark ML entraînés "
+            f"({reg_path} / {cls_path})..."
+        )
+        time.sleep(poll_seconds)
+
+
+def run_streaming_pipeline(output_mode: str = "postgres") -> None:
     """
-    Lance le pipeline Spark Structured Streaming.
-
-    Paramètres :
-    - output_mode : 'console' pour affichage temps réel en terminal,
-                    'parquet' pour persistance continue sur disque.
+    Lance le pipeline Spark Structured Streaming et persiste chaque micro-lot
+    prédit dans PostgreSQL (`traffic_observations` avec `data_source='streaming'`).
     """
     ensure_directories()
-
-    reg_model_path = MODELS_DIR / "regression" / "best_model"
-    cls_model_path = MODELS_DIR / "classification" / "best_model"
-    if not reg_model_path.exists() or not cls_model_path.exists():
-        raise FileNotFoundError(
-            "Modèles entraînés introuvables. Exécutez d'abord `python main.py` "
-            "pour entraîner et sauvegarder les modèles batch."
-        )
+    initialize_database()
+    _wait_for_models()
 
     spark = create_spark_session("MetroTrafficStructuredStreaming")
-    reg_model = PipelineModel.load(str(reg_model_path))
-    cls_model = PipelineModel.load(str(cls_model_path))
+    reg_model = load_best_regression_model()
+    cls_model = load_best_classification_model()
+    thresholds = _load_optional_thresholds()
 
     print("\n" + "=" * 70)
-    print("PARTIE 5 (OPTIONNELLE) — SPARK STRUCTURED STREAMING")
+    print("PARTIE 5 (OPTIONNELLE) — SPARK STRUCTURED STREAMING -> POSTGRESQL")
     print("=" * 70)
     print(f"Surveillance du dossier source : {STREAMING_INPUT_DIR}")
-    print("En attente de nouveaux fichiers CSV... (Ctrl+C pour arrêter)")
+    print(f"Mode de sortie : {output_mode} | En attente de nouveaux fichiers CSV...")
 
     # 1. Source Streaming : surveillance d'un répertoire de fichiers CSV
     raw_stream = (
@@ -68,44 +86,69 @@ def run_streaming_pipeline(output_mode: str = "console") -> None:
     feat_stream = extract_features(raw_stream).filter(F.col("timestamp").isNotNull())
 
     # 3. Inférence régression (volume prédit)
-    reg_pred_stream = (
-        reg_model.transform(feat_stream)
-        .withColumn("predicted_traffic_volume", F.round(F.col("prediction"), 0).cast("int"))
-        .drop("prediction", *INTERMEDIATE_ML_COLS)
+    reg_pred_stream = predict_traffic_volume(reg_model, feat_stream).drop(
+        *INTERMEDIATE_ML_COLS
     )
 
-    # 4. Inférence classification (niveau de congestion prédit)
-    cls_pred_stream = (
-        cls_model.transform(reg_pred_stream)
-        .withColumn("predicted_congestion_code", F.col("prediction").cast("int"))
-        .drop("prediction", *INTERMEDIATE_ML_COLS)
+    # 4. Inférence classification (niveau de congestion prédit + alerte)
+    cls_pred_stream = detect_congestion_levels(cls_model, reg_pred_stream).drop(
+        *INTERMEDIATE_ML_COLS
     )
 
-    # 5. Enrichissement lisible pour la supervision urbaine
-    enriched_stream = (
-        cls_pred_stream.withColumn(
-            "predicted_congestion_level",
-            F.when(F.col("predicted_congestion_code") == 0, F.lit(CONGESTION_LABELS[0]))
-            .when(F.col("predicted_congestion_code") == 1, F.lit(CONGESTION_LABELS[1]))
+    # Niveau réel optionnel si traffic_volume et seuils sont disponibles
+    if thresholds is not None:
+        q_low, q_high = thresholds
+        cls_pred_stream = cls_pred_stream.withColumn(
+            "congestion_level",
+            F.when(F.col("traffic_volume").isNull(), F.lit(None).cast("string"))
+            .when(F.col("traffic_volume") <= q_low, F.lit(CONGESTION_LABELS[0]))
+            .when(F.col("traffic_volume") <= q_high, F.lit(CONGESTION_LABELS[1]))
             .otherwise(F.lit(CONGESTION_LABELS[2])),
         )
-        .withColumn(
-            "congestion_alert",
-            F.when(F.col("predicted_congestion_code") == 2, F.lit("ALERTE_CONGESTION"))
-            .otherwise(F.lit("NORMAL")),
+    else:
+        cls_pred_stream = cls_pred_stream.withColumn(
+            "congestion_level", F.lit(None).cast("string")
         )
-        .select(
-            "date_time",
-            "weather_main",
-            F.round("temp_celsius", 1).alias("temp_c"),
-            "traffic_volume",
-            "predicted_traffic_volume",
-            "predicted_congestion_level",
-            "congestion_alert",
-        )
+
+    enriched_stream = cls_pred_stream.select(
+        "date_time",
+        "holiday",
+        "temp",
+        F.round("temp_celsius", 2).alias("temp_celsius"),
+        "rain_1h",
+        "snow_1h",
+        "clouds_all",
+        "weather_main",
+        "weather_description",
+        "traffic_volume",
+        "predicted_traffic_volume",
+        "congestion_level",
+        "predicted_congestion_level",
+        "congestion_alert",
     )
 
-    # 6. Sortie (Sink)
+    def write_batch_to_postgres(batch_df: DataFrame, batch_id: int) -> None:
+        if batch_df.rdd.isEmpty():
+            return
+        pdf = batch_df.toPandas()
+        inserted = insert_traffic_data(
+            pdf.to_dict(orient="records"), default_source="streaming"
+        )
+        print(
+            f"[STREAMING] Micro-lot #{batch_id} : {inserted} observations "
+            "prédites et enregistrées dans PostgreSQL."
+        )
+        preview = pdf[
+            [
+                "date_time",
+                "traffic_volume",
+                "predicted_traffic_volume",
+                "predicted_congestion_level",
+                "congestion_alert",
+            ]
+        ]
+        print(preview.to_string(index=False))
+
     checkpoint_dir = STREAMING_OUTPUT_DIR / "checkpoints"
     if output_mode == "parquet":
         query = (
@@ -118,9 +161,7 @@ def run_streaming_pipeline(output_mode: str = "console") -> None:
     else:
         query = (
             enriched_stream.writeStream.outputMode("append")
-            .format("console")
-            .option("truncate", "false")
-            .option("numRows", 20)
+            .foreachBatch(write_batch_to_postgres)
             .option("checkpointLocation", str(checkpoint_dir))
             .start()
         )
@@ -129,4 +170,4 @@ def run_streaming_pipeline(output_mode: str = "console") -> None:
 
 
 if __name__ == "__main__":
-    run_streaming_pipeline(output_mode="console")
+    run_streaming_pipeline(output_mode="postgres")

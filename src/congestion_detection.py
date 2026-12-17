@@ -24,6 +24,41 @@ from config.config import (
 from src.evaluation import compute_confusion_matrix, evaluate_classification
 from src.preprocessing import build_feature_stages
 
+INTERMEDIATE_ML_COLS = [
+    "weather_main_idx",
+    "weather_main_ohe",
+    "raw_features",
+    "features",
+]
+
+
+def load_best_classification_model() -> PipelineModel:
+    """Recharge le meilleur modèle de classification sauvegardé."""
+    best_path = MODELS_DIR / "classification" / "best_model"
+    if not best_path.exists():
+        raise FileNotFoundError(f"Modèle de classification introuvable : {best_path}")
+    return PipelineModel.load(str(best_path))
+
+
+def detect_congestion_levels(model: PipelineModel, df: DataFrame) -> DataFrame:
+    """Applique le classifieur et ajoute `predicted_congestion_level` et `congestion_alert`."""
+    return (
+        model.transform(df)
+        .withColumn("predicted_congestion_code", F.col("prediction").cast("int"))
+        .withColumn(
+            "predicted_congestion_level",
+            F.when(F.col("predicted_congestion_code") == 0, F.lit(CONGESTION_LABELS[0]))
+            .when(F.col("predicted_congestion_code") == 1, F.lit(CONGESTION_LABELS[1]))
+            .otherwise(F.lit(CONGESTION_LABELS[2])),
+        )
+        .withColumn(
+            "congestion_alert",
+            F.when(F.col("predicted_congestion_code") == 2, F.lit("ALERTE_CONGESTION"))
+            .otherwise(F.lit("NORMAL")),
+        )
+        .drop("prediction", "rawPrediction", "probability")
+    )
+
 
 def compute_congestion_thresholds(train_df: DataFrame) -> Tuple[float, float]:
     """

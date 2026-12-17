@@ -6,10 +6,28 @@ from typing import Any, Dict, Tuple
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.regression import GBTRegressor, LinearRegression, RandomForestRegressor
 from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
 
 from config.config import MODELS_DIR, OUTPUTS_DIR, SEED, TARGET_REGRESSION_COL
 from src.evaluation import evaluate_regression
 from src.preprocessing import build_feature_stages
+
+
+def load_best_regression_model() -> PipelineModel:
+    """Recharge le meilleur modèle de régression sauvegardé."""
+    best_path = MODELS_DIR / "regression" / "best_model"
+    if not best_path.exists():
+        raise FileNotFoundError(f"Modèle de régression introuvable : {best_path}")
+    return PipelineModel.load(str(best_path))
+
+
+def predict_traffic_volume(model: PipelineModel, df: DataFrame) -> DataFrame:
+    """Applique le modèle de régression et ajoute `predicted_traffic_volume`."""
+    return (
+        model.transform(df)
+        .withColumn("predicted_traffic_volume", F.round(F.col("prediction"), 2))
+        .drop("prediction")
+    )
 
 
 def train_and_evaluate_regression_models(

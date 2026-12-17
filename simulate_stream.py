@@ -1,13 +1,15 @@
 """
 Simulateur de flux temps réel pour la Partie 5 (OPTIONNELLE).
 
-Lit les observations futures (issue du jeu de test chronologique) et dépose
-périodiquement des micro-fichiers CSV dans `data/streaming_input/`.
+Lit les observations futures (issue du jeu de test chronologique, ou à défaut les
+20 % dernières lignes du fichier CSV principal) et dépose périodiquement des
+micro-fichiers CSV dans `data/streaming_input/`.
 """
 
 import csv
 import time
 from pathlib import Path
+from typing import List, Tuple
 
 from config.config import (
     PROCESSED_DATA_DIR,
@@ -15,28 +17,38 @@ from config.config import (
     STREAMING_INPUT_DIR,
     STREAMING_ROWS_PER_FILE,
     ensure_directories,
+    resolve_csv_path,
 )
 
 
-def _find_source_csv() -> Path:
+def _find_source_csv() -> Tuple[Path, bool]:
+    """
+    Cherche d'abord le jeu de test exporté par `main.py` (`test_stream_source_csv`).
+    En repli, utilise le fichier CSV principal (en ne retenant que les 20 % dernières lignes).
+    """
     source_dir = PROCESSED_DATA_DIR / "test_stream_source_csv"
     csv_files = list(source_dir.glob("part-*.csv"))
-    if not csv_files:
-        raise FileNotFoundError(
-            f"Aucun fichier source trouvé dans {source_dir}. "
-            "Exécutez d'abord `python main.py`."
-        )
-    return csv_files[0]
+    if csv_files:
+        return csv_files[0], False
+
+    main_csv = resolve_csv_path()
+    if main_csv.exists():
+        return main_csv, True
+
+    raise FileNotFoundError(
+        f"Aucune source CSV trouvée ({source_dir} ni {main_csv}). "
+        "Exécutez d'abord `python main.py`."
+    )
 
 
 def simulate_stream(
     rows_per_file: int = STREAMING_ROWS_PER_FILE,
     interval_seconds: int = STREAMING_BATCH_INTERVAL_SECONDS,
-    max_batches: int = 20,
+    max_batches: int = 30,
 ) -> None:
     """Écrit progressivement des lots CSV dans `data/streaming_input/`."""
     ensure_directories()
-    source_csv = _find_source_csv()
+    source_csv, tail_only = _find_source_csv()
 
     print(f"[SIMULATEUR] Lecture de la source future : {source_csv}")
     print(f"[SIMULATEUR] Dépôt dans : {STREAMING_INPUT_DIR}")
@@ -45,13 +57,16 @@ def simulate_stream(
         reader = list(csv.reader(f))
 
     header, data_rows = reader[0], reader[1:]
-    batch_idx = 0
+    if tail_only:
+        cutoff = int(len(data_rows) * 0.80)
+        data_rows = data_rows[cutoff:]
 
+    batch_idx = 0
     for start in range(0, len(data_rows), rows_per_file):
         if batch_idx >= max_batches:
             break
 
-        batch_rows = data_rows[start : start + rows_per_file]
+        batch_rows: List[List[str]] = data_rows[start : start + rows_per_file]
         batch_idx += 1
         tmp_path = STREAMING_INPUT_DIR / f".tmp_batch_{batch_idx:04d}.csv"
         final_path = STREAMING_INPUT_DIR / f"batch_{batch_idx:04d}.csv"
