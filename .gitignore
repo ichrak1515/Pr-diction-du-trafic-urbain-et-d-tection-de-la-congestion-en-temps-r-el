@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Données téléchargées et générées (lourdes ou temporaires)
+data/raw/
+data/processed/
+data/streaming_input/
+data/streaming_output/
+
+# Modèles entraînés et sorties générées
+models/
+outputs/
+
+# Spark / Hadoop / IDE
+metastore_db/
+derby.log
+.ipynb_checkpoints/
+.vscode/
+.idea/
