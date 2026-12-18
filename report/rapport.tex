@@ -1,0 +1,531 @@
+\documentclass[11pt,a4paper]{report}
+
+% Encodage et langue
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+
+% Mise en page et typographie
+\usepackage[top=2.3cm,bottom=2.3cm,left=2.2cm,right=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{setspace}
+\onehalfspacing
+
+% Couleurs, tableaux et figures
+\usepackage{amsmath}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,urlcolor=RoyalBlue,citecolor=NavyBlue]{hyperref}
+\setlength{\headheight}{14pt}
+\sloppy
+
+\definecolor{NavyBlue}{RGB}{15, 38, 74}
+\definecolor{RoyalBlue}{RGB}{14, 116, 144}
+\definecolor{SlateBg}{RGB}{241, 245, 249}
+\definecolor{EmeraldAccent}{RGB}{5, 150, 105}
+
+% En-têtes et pieds de page
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gray} Prédiction du trafic urbain et détection de la congestion}
+\fancyhead[R]{\small\color{gray} Big Data \& PySpark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Style des chapitres
+\titleformat{\chapter}[display]
+  {\normalfont\huge\bfseries\color{NavyBlue}}
+  {\chaptertitlename\ \thechapter}{12pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{-20pt}{18pt}
+
+% Style des encadrés
+\newtcolorbox{infobox}[1]{
+  colback=SlateBg,
+  colframe=RoyalBlue,
+  fonttitle=\bfseries,
+  title=#1,
+  boxrule=0.8pt,
+  arc=3pt
+}
+
+% Style code
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{SlateBg},
+  frame=single,
+  rulecolor=\color{RoyalBlue!40},
+  breaklines=true,
+  keepspaces=true,
+  showstringspaces=false
+}
+
+\begin{document}
+
+% ============================================================================
+% PAGE DE GARDE
+% ============================================================================
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    {\Large \textsc{Projet Data Engineering, Big Data \& Machine Learning}}\\[0.4cm]
+    \rule{\textwidth}{1.5pt}\\[0.6cm]
+    {\Huge \bfseries \color{NavyBlue} Prédiction du Trafic Urbain et Détection de la Congestion en Temps Réel}\\[0.4cm]
+    \rule{\textwidth}{1.5pt}\\[1.2cm]
+
+    {\large \textbf{Technologies utilisées :} Python 3.11, Apache Spark (PySpark, Spark ML, Structured Streaming), PostgreSQL 13/16, Streamlit, Docker Compose}\\[0.5cm]
+    {\large \textbf{Dataset :} \textit{Metro Interstate Traffic Volume} — UCI Machine Learning Repository (ID 492)}\\[1.5cm]
+
+    \begin{infobox}{Architecture et périmètre du projet}
+        \begin{itemize}
+            \item \textbf{Architecture Médaillon :} Couches \textbf{Bronze} (données brutes), \textbf{Silver} (nettoyage, EDA, features sans fuite) et \textbf{Gold} (modèles Spark ML, PostgreSQL, restitution BI).
+            \item \textbf{Modélisation Batch :} Comparaison de 3 algorithmes de régression et 3 algorithmes de classification sur découpage chronologique strict (80\,\% / 20\,\%).
+            \item \textbf{Temps réel (Optionnel) :} Conception du pipeline \textit{Apache Spark Structured Streaming} avec simulateur de flux et écriture continue vers PostgreSQL.
+            \item \textbf{Visualisation :} Dashboard interactif Streamlit connecté directement à PostgreSQL.
+        \end{itemize}
+    \end{infobox}
+
+    \vfill
+    {\large Année universitaire 2026--2027}
+\end{titlepage}
+
+% ============================================================================
+% SOMMAIRE, LISTE DES FIGURES, LISTE DES TABLEAUX
+% ============================================================================
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+% ============================================================================
+% CHAPITRE 1 : INTRODUCTION, CONTEXTE, PROBLÉMATIQUE ET OBJECTIFS
+% ============================================================================
+\chapter{Cadre Général du Projet}
+
+\section{Introduction}
+La croissance démographique des zones métropolitaines et l'augmentation continue du parc automobile rendent la gestion de la mobilité urbaine de plus en plus complexe. L'exploitation de données massives (\textit{Big Data}) issues de capteurs routiers et de stations météorologiques permet aujourd'hui de modéliser finement les dynamiques de circulation et d'anticiper les épisodes de saturation.
+
+Ce rapport présente la conception, l'implémentation et l'évaluation d'une plateforme complète intitulée \textbf{« Prédiction du trafic urbain et détection de la congestion en temps réel »}, développée en \textbf{PySpark} autour d'une architecture \textbf{Médaillon (Bronze / Silver / Gold)}, d'une base de données relationnelle \textbf{PostgreSQL}, d'une conteneurisation \textbf{Docker} et d'une interface décisionnelle \textbf{Streamlit}.
+
+\section{Contexte}
+Les axes autoroutiers urbains, tels que l'autoroute inter-États I-94 reliant Minneapolis à Saint Paul (États-Unis), supportent quotidiennement des dizaines de milliers de déplacements domicile-travail. Les embouteillages récurrents entraînent des conséquences majeures :
+\begin{itemize}
+    \item des retards importants et une perte de productivité économique ;
+    \item une surconsommation de carburant liée aux phases d'arrêt et de redémarrage ;
+    \item une dégradation de la qualité de l'air par hausse des émissions polluantes.
+\end{itemize}
+Disposer d'un outil capable d'estimer le volume horaire de véhicules et d'identifier précocement les situations de congestion constitue un levier essentiel pour la régulation du trafic.
+
+\section{Problématique}
+Le projet répond à la problématique suivante :
+\begin{quote}
+\textit{Comment exploiter les données de trafic afin de prévoir l'évolution du volume de circulation et de détecter les situations de congestion, tout en tenant compte de l'arrivée continue de nouvelles observations ?}
+\end{quote}
+La solution conçue doit traiter à la fois des séries historiques volumineuses en mode batch et des observations simulées en flux continu, tout en restituant les résultats de manière lisible pour la supervision urbaine.
+
+\section{Objectifs}
+Conformément au cahier des charges, l'application PySpark remplit les objectifs suivants :
+\begin{enumerate}
+    \item étudier les caractéristiques temporelles et météorologiques de la circulation ;
+    \item réaliser une analyse exploratoire complète des données (\textit{EDA}) ;
+    \item préparer les données sans fuite temporelle pour le Machine Learning ;
+    \item prédire le volume horaire de trafic par régression avec \textit{Spark ML} ;
+    \item catégoriser les niveaux de congestion par classification multiclasse avec \textit{Spark ML} ;
+    \item évaluer, comparer et interpréter rigoureusement les performances des modèles ;
+    \item exposer les résultats via \textbf{PostgreSQL} et un dashboard \textbf{Streamlit} ;
+    \item proposer \textit{(volet optionnel)} un traitement continu avec \textit{Spark Structured Streaming} ;
+    \item analyser les limites de la solution et formuler des perspectives d'amélioration cohérentes.
+\end{enumerate}
+
+% ============================================================================
+% CHAPITRE 2 : ARCHITECTURE DU PROJET ET BASE DE DONNÉES
+% ============================================================================
+\chapter{Architecture Technique et Modèle de Données}
+
+\section{Architecture Médaillon (Bronze / Silver / Gold)}
+Afin de structurer clairement le cycle de vie de la donnée, le projet est organisé selon le standard \textbf{Médaillon} :
+\begin{itemize}
+    \item \textbf{Couche Bronze (\texttt{bronze/}) :} stockage et ingestion fidèle des données brutes sans transformation destructive (\texttt{Metro\_Interstate\_Traffic\_Volume.csv}, \texttt{data\_loader.py}, \texttt{simulate\_stream.py}, zone d'atterrissage \texttt{streaming\_input/}).
+    \item \textbf{Couche Silver (\texttt{silver/}) :} analyse exploratoire (\texttt{exploration.py}), nettoyage des anomalies capteurs, déduplication horaire, ingénierie des variables calendaires/cycliques (\texttt{preprocessing.py}) et sauvegarde des jeux d'entraînement/test au format Parquet dans \texttt{silver/processed/}.
+    \item \textbf{Couche Gold (\texttt{gold/}) :} modèles Spark ML (\texttt{traffic\_prediction.py}, \texttt{congestion\_detection.py}), évaluation (\texttt{evaluation.py}), streaming temps réel (\texttt{streaming\_pipeline.py}), persistance PostgreSQL (\texttt{database.py}, \texttt{sql/init.sql}) et restitution via \texttt{dashboard.py}.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Organisation des répertoires et fichiers du projet}
+\label{tab:architecture_fichiers}
+\begin{tabularx}{\textwidth}{>{\ttfamily\small}l l X}
+\toprule
+\textbf{Chemin} & \textbf{Couche} & \textbf{Rôle principal} \\
+\midrule
+bronze/Metro\_Interstate\_Traffic\_Volume.csv & Bronze & Dataset source UCI ID 492 (48\,204 lignes brutes). \\
+bronze/data\_loader.py & Bronze & Création de la \texttt{SparkSession}, schéma \texttt{StructType} strict, lecture CSV/PostgreSQL. \\
+bronze/simulate\_stream.py & Bronze & Simulateur déposant périodiquement des micro-lots CSV dans \texttt{streaming\_input/}. \\
+silver/exploration.py & Silver & Statistiques descriptives, valeurs manquantes, profils temporels et quantiles. \\
+silver/preprocessing.py & Silver & Nettoyage, features cycliques, split chronologique 80/20, export Parquet. \\
+gold/traffic\_prediction.py & Gold & Entraînement et comparaison des 3 régresseurs Spark ML. \\
+gold/congestion\_detection.py & Gold & Calcul des seuils $q_{33}/q_{66}$ et comparaison des 3 classifieurs Spark ML. \\
+gold/evaluation.py & Gold & Calcul des métriques MAE, RMSE, $R^2$, Accuracy, Precision, Recall, F1. \\
+gold/streaming\_pipeline.py & Gold & Pipeline \textit{Structured Streaming} (optionnel) écrivant vers PostgreSQL. \\
+gold/database.py \& gold/sql/init.sql & Gold & Schéma DDL automatique et connecteur PostgreSQL (UPSERT, requêtes BI). \\
+config/config.py & Config & Chemins Médaillon, hyperparamètres Spark et variables d'environnement DB. \\
+main.py \& dashboard.py & Global & Orchestrateur batch complet et tableau de bord Streamlit connecté à SQL. \\
+Dockerfile \& docker-compose.yml & Infra & Conteneurisation des services PostgreSQL, PySpark, Streamlit et Streaming. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Choix de PostgreSQL et structure relationnelle}
+Pour éviter que le dashboard Streamlit ne lise directement un fichier CSV statique, \textbf{PostgreSQL} a été retenu comme base relationnelle centrale. Ce choix se justifie par :
+\begin{itemize}
+    \item sa robustesse et sa compatibilité native avec Docker (\texttt{postgres:16-alpine}) et SQLAlchemy/psycopg2 ;
+    \item la gestion efficace de l'indexation temporelle sur \texttt{date\_time} pour les requêtes analytiques ;
+    \item le support natif du type \texttt{JSONB} pour stocker les métriques des modèles et les résumés EDA.
+\end{itemize}
+
+Le script \texttt{gold/sql/init.sql} crée automatiquement trois tables :
+\begin{enumerate}
+    \item \texttt{traffic\_observations} (40\,575 lignes enregistrées après exécution batch) : conserve les variables météo et calendaires brutes, \texttt{temp\_celsius}, \texttt{traffic\_volume}, \texttt{predicted\_traffic\_volume}, \texttt{congestion\_level}, \texttt{predicted\_congestion\_level}, \texttt{congestion\_alert}, \texttt{data\_source} (\texttt{'batch'} ou \texttt{'streaming'}) et \texttt{prediction\_timestamp}, avec contrainte d'unicité sur \texttt{(date\_time, data\_source)}.
+    \item \texttt{model\_evaluations} (6 lignes) : enregistre les métriques et le statut champion de chacun des 6 modèles évalués.
+    \item \texttt{analytics\_artifacts} (3 lignes) : stocke \texttt{eda\_summary}, \texttt{split\_metadata} et \texttt{feature\_importances}.
+\end{enumerate}
+
+\section{Architecture Docker Compose}
+L'environnement \texttt{docker-compose.yml} orchestre les services sur un réseau isolé où la communication utilise les noms de service (\texttt{POSTGRES\_HOST=postgres}, sans valeur \texttt{localhost} interne ni secrets codés en dur) :
+\begin{itemize}
+    \item \texttt{postgres} : base PostgreSQL persistante via le volume nommé \texttt{postgres\_data}, initialisation automatique par \texttt{01\_init.sql} et \texttt{healthcheck} (\texttt{pg\_isready}) ;
+    \item \texttt{spark-pipeline} : attend \texttt{condition: service\_healthy} sur PostgreSQL puis exécute \texttt{python main.py} ;
+    \item \texttt{streamlit} : lance l'interface web sur le port \texttt{8501} dès que PostgreSQL est sain ;
+    \item \texttt{spark-streaming} et \texttt{stream-simulator} (profil optionnel \texttt{streaming}) : exécutent la chaîne temps réel.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/02_medallion_bsg.png}
+\caption{Vue de l'architecture Médaillon (Bronze, Silver, Gold) et des fichiers associés dans le dashboard}
+\label{fig:medallion}
+\end{figure}
+
+% ============================================================================
+% CHAPITRE 3 : DATASET ET ANALYSE EXPLORATOIRE (PARTIE 1)
+% ============================================================================
+\chapter{Présentation du Dataset et Analyse Exploratoire}
+
+\section{Présentation du dataset}
+Le projet exploite obligatoirement le dataset \textbf{Metro Interstate Traffic Volume} issu de l'\textit{UCI Machine Learning Repository} (ID \textbf{492}). Il contient \textbf{48\,204 observations horaires} mesurées en direction ouest sur l'autoroute I-94 entre Minneapolis et Saint Paul, du \textbf{2 octobre 2012 à 09h00} au \textbf{30 septembre 2018 à 23h00}.
+
+\begin{table}[H]
+\centering
+\caption{Schéma explicite des 9 variables du dataset brut}
+\label{tab:schema_dataset}
+\begin{tabularx}{\textwidth}{>{\ttfamily\small}l l X}
+\toprule
+\textbf{Colonne} & \textbf{Type Spark} & \textbf{Description} \\
+\midrule
+holiday & string & Nom du jour férié américain, ou \texttt{'None'} pour un jour normal. \\
+temp & double & Température moyenne horaire exprimée en Kelvin (K). \\
+rain\_1h & double & Quantité de pluie tombée au cours de l'heure (mm). \\
+snow\_1h & double & Quantité de neige tombée au cours de l'heure (mm). \\
+clouds\_all & int & Pourcentage de couverture nuageuse (de 0 à 100\,\%). \\
+weather\_main & string & Catégorie météorologique principale (\textit{Clouds}, \textit{Clear}, \textit{Rain}, etc.). \\
+weather\_description & string & Sous-description textuelle détaillée de la météo. \\
+date\_time & string & Horodatage de l'observation au format \texttt{YYYY-MM-DD HH:MM:SS}. \\
+traffic\_volume & int & \textbf{Variable cible :} nombre de véhicules comptés par heure. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Contrôles qualité et valeurs manquantes}
+L'analyse exploratoire exécutée avec PySpark (\texttt{silver/exploration.py}) révèle les constats suivants :
+\begin{itemize}
+    \item \textbf{Valeurs nulles / NaN / chaînes vides :} \textbf{0} valeur manquante explicite sur l'ensemble des 9 colonnes.
+    \item \textbf{Modalité \texttt{holiday == 'None'} :} présente sur \textbf{48\,143} lignes sur 48\,204 (soit 61 heures correspondant à des jours fériés nommés) ; il ne s'agit donc pas d'une valeur manquante mais d'un jour ordinaire.
+    \item \textbf{Anomalie capteur sur \texttt{temp} :} \textbf{10} observations affichent une température de \texttt{0.0\,K} ($-273{,}15\,^\circ\text{C}$), physiquement impossible au Minnesota.
+    \item \textbf{Doublons horaires :} le dataset comporte \textbf{40\,575} horodatages distincts sur 48\,204 lignes ; certaines heures apparaissent plusieurs fois lorsque plusieurs descriptions météo simultanées ont été enregistrées.
+\end{itemize}
+
+\section{Statistiques descriptives et distribution de \texttt{traffic\_volume}}
+
+\begin{table}[H]
+\centering
+\caption{Statistiques descriptives des variables numériques (48\,204 observations brutes)}
+\label{tab:stats_descriptives}
+\begin{tabular}{l r r r r}
+\toprule
+\textbf{Variable} & \textbf{Moyenne} & \textbf{Écart-type} & \textbf{Minimum} & \textbf{Maximum} \\
+\midrule
+\texttt{temp} (K) & 281,21 & 13,34 & 0,00 & 310,07 \\
+\texttt{rain\_1h} (mm) & 0,33 & 44,79 & 0,00 & 9831,30 \\
+\texttt{snow\_1h} (mm) & 0,0002 & 0,0082 & 0,00 & 0,51 \\
+\texttt{clouds\_all} (\%) & 49,36 & 39,02 & 0 & 100 \\
+\texttt{traffic\_volume} (véh/h) & \textbf{3259,82} & \textbf{1986,86} & \textbf{0} & \textbf{7280} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Quantiles de distribution de la variable cible \texttt{traffic\_volume}}
+\label{tab:quantiles_volume}
+\begin{tabular}{l c c c c c c c c}
+\toprule
+\textbf{Quantile} & Min & $Q_{25}$ & $Q_{33}$ & Médiane & $Q_{66}$ & $Q_{75}$ & $Q_{90}$ & Max \\
+\midrule
+\textbf{Volume (véh/h)} & 0 & 1193 & 2151 & 3374 & 4543 & 4930 & 5814 & 7280 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Caractéristiques temporelles et météorologiques}
+L'agrégation par heure et par jour de la semaine met en évidence une saisonnalité très marquée :
+\begin{itemize}
+    \item \textbf{Cycle horaire :} un creux nocturne très prononcé entre 1h et 4h du matin (moyenne minimale de \textbf{371,09 véh/h} à 3h), une montée rapide dès 5h--6h, un pic matinal à \textbf{7h (4740,18 véh/h)} puis un maximum journalier en fin d'après-midi à \textbf{16h (5663,76 véh/h)} et \textbf{17h (5310,08 véh/h)}.
+    \item \textbf{Cycle hebdomadaire :} les jours ouvrés affichent un trafic élevé (de \textbf{3309,39 véh/h} le lundi jusqu'à \textbf{3656,36 véh/h} le vendredi), nettement supérieur au samedi (\textbf{2773,64 véh/h}) et au dimanche (\textbf{2368,59 véh/h}).
+    \item \textbf{Conditions météo dominantes :} \textit{Clouds} (15\,164 obs.), \textit{Clear} (13\,391 obs.), \textit{Mist} (5\,950 obs.), \textit{Rain} (5\,672 obs.) et \textit{Snow} (2\,876 obs.).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/05_dataset_eda.png}
+\caption{Onglet « Dataset \& EDA » du dashboard : schéma, valeurs manquantes et statistiques descriptives}
+\label{fig:eda}
+\end{figure}
+
+% ============================================================================
+% CHAPITRE 4 : PRÉPARATION DES DONNÉES (PARTIE 2)
+% ============================================================================
+\chapter{Préparation des Données (Couche Silver)}
+
+\section{Transformations réalisées et justifications}
+Le module \texttt{silver/preprocessing.py} applique des transformations déterministes et sans état (\textit{stateless}) afin d'être strictement réutilisables à l'identique en mode batch et en mode streaming :
+
+\begin{enumerate}
+    \item \textbf{Déduplication horaire sur \texttt{date\_time} :} réduction de 48\,204 à \textbf{40\,575} lignes uniques afin d'éviter la surpondération d'heures dupliquées par des sous-descriptions météo multiples et d'assurer un pas de temps horaire propre.
+    \item \textbf{Correction de la température et conversion en Celsius :} toute valeur $\text{temp} \le 0{,}0\,\text{K}$ est convertie en \texttt{NULL} puis imputée par la médiane via \texttt{Imputer} \textit{appris uniquement sur le jeu d'entraînement}. Les températures valides sont converties en $^\circ\text{C}$ ($T_{^\circ\text{C}} = T_{\text{K}} - 273{,}15$).
+    \item \textbf{Variables calendaires et métier :} extraction de \texttt{hour}, \texttt{day\_of\_week}, \texttt{month}, indicateur \texttt{is\_weekend} (samedi/dimanche), indicateur \texttt{is\_rush\_hour} (heures de pointe 7h--9h et 16h--18h en semaine) et indicateur binaire \texttt{is\_holiday} ($0$ si \texttt{'None'}, $1$ sinon).
+    \item \textbf{Encodage cyclique trigonométrique :} création de \texttt{hour\_sin}, \texttt{hour\_cos}, \texttt{month\_sin} et \texttt{month\_cos} pour préserver la continuité mathématique entre 23h et 00h ainsi qu'entre décembre et janvier.
+    \item \textbf{Encodage catégoriel ciblé :} seule \texttt{weather\_main} est encodée via \texttt{StringIndexer} + \texttt{OneHotEncoder} (\texttt{handleInvalid="keep"}). La colonne \texttt{weather\_description} est volontairement écartée pour éviter l'explosion dimensionnelle et la redondance.
+    \item \textbf{Vectorisation et mise à l'échelle :} assemblage des 14 variables numériques et du vecteur météo encodé via \texttt{VectorAssembler}, suivi d'un \texttt{StandardScaler(withMean=False, withStd=True)} compatible avec les vecteurs creux.
+    \item \textbf{Absence de variables retardées (\textit{lags}) :} aucune variable \texttt{traffic\_volume(t-1)} n'est utilisée en entrée afin de garantir une inférence purement \textit{stateless} et compatible avec l'arrivée de lots indépendants en streaming.
+\end{enumerate}
+
+\section{Découpage chronologique strict anti-fuite}
+Dans une série temporelle, un découpage aléatoire (\texttt{randomSplit}) provoquerait une fuite de données (\textit{data leakage}) en permettant au modèle d'apprendre sur l'heure $t+1$ pour prédire l'heure $t$. Nous appliquons donc un découpage chronologique par quantile sur \texttt{unix\_timestamp} (80\,\% passé / 20\,\% futur) :
+\begin{itemize}
+    \item \textbf{Jeu d'entraînement (\texttt{train.parquet}) :} \textbf{32\,457 lignes} (79,99\,\%), du \texttt{2012-10-02 09:00:00} au \texttt{2017-10-26 14:00:00}.
+    \item \textbf{Jeu de test (\texttt{test.parquet}) :} \textbf{8\,118 lignes} (20,01\,\%), du \texttt{2017-10-26 15:00:00} au \texttt{2018-09-30 23:00:00}.
+\end{itemize}
+
+% ============================================================================
+% CHAPITRE 5 : MODÉLISATION SPARK ML (PARTIES 3 ET 4)
+% ============================================================================
+\chapter{Modélisation : Prédiction du Trafic et Détection de la Congestion}
+
+\section{Prédiction du volume de trafic par régression (Partie 3)}
+Trois algorithmes de régression issus de \texttt{pyspark.ml.regression} ont été entraînés au sein d'un \texttt{Pipeline} Spark ML sur \texttt{train\_df} et évalués sur \texttt{test\_df} :
+\begin{enumerate}
+    \item \textbf{LinearRegression} (\texttt{maxIter=100, regParam=0.1}) : modèle de référence linéaire régularisé (\textit{baseline}), rapide et interprétable, mais limité face aux relations non linéaires.
+    \item \textbf{RandomForestRegressor} (\texttt{numTrees=100, maxDepth=10}) : ensemble d'arbres par \textit{bagging} capable de capturer des interactions complexes entre heure, jour de la semaine et météo tout en réduisant la variance.
+    \item \textbf{GBTRegressor} (\texttt{maxIter=80, maxDepth=6, stepSize=0.1}) : arbres de décision par \textit{Gradient Boosting} corrigeant séquentiellement les erreurs résiduelles.
+\end{enumerate}
+
+\section{Catégorisation et détection de la congestion (Partie 4)}
+\subsection{Règle de définition des niveaux de congestion}
+Le dataset brut ne contenant pas de colonne de congestion, une cible discrète \texttt{congestion\_label} à 3 classes équilibrées est construite à partir des quantiles $q_{33}$ et $q_{66}$ de \texttt{traffic\_volume}, calculés \textbf{exclusivement sur \texttt{train\_df}} pour éviter toute fuite depuis le futur :
+\begin{itemize}
+    \item \textbf{Classe 0 — Fluide :} $\text{traffic\_volume} \le 2217{,}00$ véh/h (10\,700 obs. en train) ;
+    \item \textbf{Classe 1 — Modéré :} $2217{,}00 < \text{traffic\_volume} \le 4558{,}00$ véh/h (10\,704 obs. en train) ;
+    \item \textbf{Classe 2 — Congestionné :} $\text{traffic\_volume} > 4558{,}00$ véh/h (11\,053 obs. en train).
+\end{itemize}
+\textbf{Règle anti-fuite :} la variable \texttt{traffic\_volume} n'est jamais fournie en entrée aux classifieurs ; ceux-ci prédisent l'état de congestion uniquement à partir du contexte temporel et météorologique.
+
+\subsection{Classifieurs Spark ML comparés}
+Trois classifieurs multiclasses de \texttt{pyspark.ml.classification} sont comparés :
+\begin{enumerate}
+    \item \textbf{LogisticRegression} (\texttt{family="multinomial", maxIter=100, regParam=0.05}) : référence linéaire probabiliste.
+    \item \textbf{DecisionTreeClassifier} (\texttt{maxDepth=10}) : arbre de décision unique offrant des règles de décision directement interprétables.
+    \item \textbf{RandomForestClassifier} (\texttt{numTrees=100, maxDepth=12}) : forêt aléatoire robuste au bruit et adaptée aux frontières non linéaires.
+\end{enumerate}
+
+% ============================================================================
+% CHAPITRE 6 : TRAITEMENT EN TEMPS RÉEL (PARTIE 5 OPTIONNELLE)
+% ============================================================================
+\chapter{Traitement en Temps Réel (Optionnel) et Restitution BI}
+
+\section{Pipeline Apache Spark Structured Streaming}
+Le cahier des charges prévoit, à titre \textbf{optionnel}, la mise en place d'un traitement en temps réel. Cette architecture est implémentée dans \texttt{bronze/simulate\_stream.py} et \texttt{gold/streaming\_pipeline.py} :
+\begin{enumerate}
+    \item \textbf{Source du flux :} \texttt{simulate\_stream.py} extrait progressivement des micro-lots CSV (10 observations par fichier toutes les 3 secondes, avec renommage atomique) issus du futur chronologique (\texttt{test\_stream\_source\_csv}) et les dépose dans \texttt{bronze/streaming\_input/}.
+    \item \textbf{Ingestion streaming :} \texttt{spark.readStream} surveille le répertoire avec le schéma explicite \texttt{StructType} (\texttt{maxFilesPerTrigger=1}).
+    \item \textbf{Transformations partagées :} appel direct de \texttt{extract\_features()} depuis \texttt{silver/preprocessing.py}, garantissant la parité stricte batch/streaming.
+    \item \textbf{Double inférence et alerte :} chargement des deux \texttt{PipelineModel} sauvegardés, prédiction du volume et du niveau de congestion, puis génération d'un drapeau \texttt{ALERTE\_CONGESTION} lorsque la classe prédite vaut \textit{Congestionne}.
+    \item \textbf{Sortie (\textit{Sink}) :} écriture en micro-lots dans PostgreSQL via \texttt{foreachBatch(write\_batch\_to\_postgres)} avec \texttt{data\_source='streaming'}.
+\end{enumerate}
+\textit{Précision d'exécution :} dans l'environnement Windows local utilisé pour l'exécution du rapport (dépourvu de \texttt{HADOOP\_HOME}/\texttt{winutils.exe}), Spark ignore l'écriture des modèles sur disque avec avertissement ; le streaming complet est conçu pour tourner directement dans le conteneur Linux via \texttt{docker compose --profile streaming up}.
+
+\section{Dashboard Streamlit connecté à PostgreSQL}
+L'interface \texttt{dashboard.py} interroge exclusivement PostgreSQL via \texttt{gold/database.py} et s'articule autour de 8 onglets : \textit{Vue d'ensemble}, \textit{Bronze / Silver / Gold}, \textit{Comparaison des Modèles}, \textit{Prédiction par Jour}, \textit{Dataset \& EDA}, \textit{Détails Régression}, \textit{Détails Congestion} et \textit{Streaming Temps Réel}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/01_vue_ensemble.png}
+\caption{Onglet « Vue d'ensemble » du dashboard : KPI PostgreSQL, profil horaire SQL et distribution de la congestion}
+\label{fig:vue_ensemble}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/04_prediction_jour.png}
+\caption{Onglet « Prédiction par Jour » : consultation de la météo, du volume réel/prédit et de la congestion par date}
+\label{fig:prediction_jour}
+\end{figure}
+
+% ============================================================================
+% CHAPITRE 7 : ÉVALUATION ET INTERPRÉTATION DES RÉSULTATS
+% ============================================================================
+\chapter{Évaluation des Modèles et Interprétation des Résultats}
+
+\section{Résultats de la prédiction du volume de trafic (Régression)}
+
+\begin{table}[H]
+\centering
+\caption{Comparaison des performances des modèles de régression sur le jeu de test chronologique (8\,118 obs.)}
+\label{tab:eval_regression}
+\small
+\begin{tabular}{l c c c c}
+\toprule
+\textbf{Modèle} & \textbf{MAE (véh/h)} & \textbf{RMSE (véh/h)} & \textbf{$R^2$} & \textbf{Modèle retenu} \\
+\midrule
+LinearRegression & 632,00 & 877,08 & 0,8019 & Non \\
+RandomForestRegressor & \textbf{265,51} & 473,06 & 0,9424 & Non \\
+\textbf{GBTRegressor} & 270,10 & \textbf{467,22} & \textbf{0,9438} & \textbf{Oui (RMSE min.)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le modèle \textbf{GBTRegressor} obtient le meilleur compromis global avec un \textbf{RMSE de 467,22 véh/h} et un coefficient de détermination \textbf{$R^2 = 0{,}9438$} (soit une réduction de \textbf{46,7\,\%} de l'erreur RMSE par rapport à \texttt{LinearRegression}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/06_details_regression.png}
+\caption{Courbe des volumes réels vs volumes prédits par \texttt{GBTRegressor} (données PostgreSQL)}
+\label{fig:details_regression}
+\end{figure}
+
+\section{Résultats de la détection de la congestion (Classification)}
+
+\begin{table}[H]
+\centering
+\caption{Comparaison des performances des classifieurs de congestion sur le jeu de test chronologique}
+\label{tab:eval_classification}
+\begin{tabular}{l c c c c c}
+\toprule
+\textbf{Modèle} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-score} & \textbf{Retenu} \\
+\midrule
+LogisticRegression & 0,7870 & 0,7862 & 0,7870 & 0,7865 & Non \\
+DecisionTreeClassifier & 0,8932 & 0,8930 & 0,8932 & 0,8930 & Non \\
+\textbf{RandomForestClassifier} & \textbf{0,8985} & \textbf{0,8986} & \textbf{0,8985} & \textbf{0,8984} & \textbf{Oui (F1 max)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Matrice de confusion du meilleur classifieur (\texttt{RandomForestClassifier}) sur les 8\,118 observations de test}
+\label{tab:confusion_matrix}
+\begin{tabular}{l | r r r | r}
+\toprule
+\textbf{Classe réelle $\backslash$ Prédite} & \textbf{Fluide} & \textbf{Modéré} & \textbf{Congestionné} & \textbf{Total réel} \\
+\midrule
+\textbf{Fluide} & \textbf{2\,484} & 111 & 35 & 2\,630 \\
+\textbf{Modéré} & 115 & \textbf{2\,223} & 319 & 2\,657 \\
+\textbf{Congestionné} & 0 & 244 & \textbf{2\,587} & 2\,831 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/03_comparaison_modeles.png}
+\caption{Onglet « Comparaison des Modèles » : synthèse comparative et benchmark Spark ML}
+\label{fig:comparaison_modeles}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{screenshots/07_details_congestion.png}
+\caption{Onglet « Détails Congestion » : matrice de confusion et variables influentes de \texttt{RandomForestClassifier}}
+\label{fig:details_congestion}
+\end{figure}
+
+\section{Importance des variables et interprétation}
+
+\begin{table}[H]
+\centering
+\caption{Top 8 des variables les plus influentes pour les deux modèles champions}
+\label{tab:feature_importances}
+\begin{tabular}{l r | l r}
+\toprule
+\multicolumn{2}{c|}{\textbf{Régression (\texttt{GBTRegressor})}} & \multicolumn{2}{c}{\textbf{Classification (\texttt{RandomForestClassifier})}} \\
+\textbf{Variable} & \textbf{Importance} & \textbf{Variable} & \textbf{Importance} \\
+\midrule
+\texttt{hour\_cos} & 0,5204 & \texttt{hour\_cos} & 0,3251 \\
+\texttt{hour} & 0,1688 & \texttt{hour} & 0,2874 \\
+\texttt{is\_weekend} & 0,0709 & \texttt{hour\_sin} & 0,1257 \\
+\texttt{day\_of\_week} & 0,0620 & \texttt{is\_weekend} & 0,0702 \\
+\texttt{hour\_sin} & 0,0404 & \texttt{is\_rush\_hour} & 0,0669 \\
+\texttt{temp\_celsius} & 0,0371 & \texttt{day\_of\_week} & 0,0632 \\
+\texttt{month\_sin} & 0,0183 & \texttt{temp\_celsius} & 0,0200 \\
+\texttt{month\_cos} & 0,0180 & \texttt{month\_cos} & 0,0081 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Interprétation des résultats :}
+\begin{itemize}
+    \item \textbf{Supériorité des modèles non linéaires :} l'écart important entre les modèles linéaires ($R^2 = 0{,}8019$ ; $\text{F1} = 0{,}7865$) et les ensembles d'arbres ($R^2 = 0{,}9438$ ; $\text{F1} = 0{,}8984$) s'explique par la forme bimodale du trafic journalier et par l'interaction forte entre l'heure et le type de jour (ouvré vs week-end).
+    \item \textbf{Qualité de la détection critique :} sur la matrice de confusion du \texttt{RandomForestClassifier}, \textbf{0} situation réellement \textit{Congestionnée} n'a été classée par erreur en \textit{Fluide}. L'essentiel des confusions se concentre naturellement autour des frontières de transition entre \textit{Modéré} et \textit{Congestionné}.
+    \item \textbf{Facteurs dominants :} les variables temporelles et calendaires (\texttt{hour\_cos}, \texttt{hour}, \texttt{hour\_sin}, \texttt{is\_weekend}, \texttt{is\_rush\_hour}, \texttt{day\_of\_week}) représentent plus de 85\,\% du pouvoir explicatif, tandis que la météo (\texttt{temp\_celsius}, \texttt{clouds\_all}) joue un rôle modulateur secondaire.
+\end{itemize}
+
+% ============================================================================
+% CHAPITRE 8 : LIMITES, PERSPECTIVES ET CONCLUSION
+% ============================================================================
+\chapter{Limites, Perspectives d'Amélioration et Conclusion}
+
+\section{Limites de la solution}
+Malgré les performances élevées obtenues, plusieurs limites doivent être soulignées :
+\begin{enumerate}
+    \item \textbf{Capteur géographique unique :} les données concernent un seul point de comptage sur le sens ouest de la I-94 ; le modèle ne capture pas la propagation spatiale sur l'ensemble du réseau urbain.
+    \item \textbf{Absence d'événements exogènes non récurrents :} les accidents, travaux routiers ou événements exceptionnels (concerts, rencontres sportives) ne figurent pas dans le dataset et génèrent des erreurs résiduelles ponctuelles.
+    \item \textbf{Approche sans état (\textit{stateless}) :} le modèle ne prend pas en compte l'inertie immédiate du trafic aux heures précédentes ($t-1$, $t-2$).
+    \item \textbf{Définition statistique des seuils de congestion :} les seuils $q_{33}/q_{66}$ reposent sur des tertiles historiques plutôt que sur la capacité physique de la voie ou sur la vitesse moyenne de circulation.
+    \item \textbf{Contrainte locale Windows sur Hadoop :} l'absence de \texttt{winutils.exe} sous Windows limite la sauvegarde sur disque des modèles Spark hors conteneur Docker Linux.
+\end{enumerate}
+
+\section{Perspectives d'amélioration}
+Des évolutions cohérentes avec le projet peuvent être envisagées :
+\begin{itemize}
+    \item intégrer des variables retardées (\textit{lags} $t-1\text{h}$, $t-24\text{h}$) et moyennes glissantes via fenêtrage \texttt{Window} en batch et \textit{watermarking} en streaming ;
+    \item optimiser les hyperparamètres par validation croisée temporelle glissante (\textit{time-series backtesting}) ;
+    \item remplacer la simulation par fichiers CSV par un bus événementiel \textbf{Apache Kafka} raccordé à Spark Structured Streaming ;
+    \item croiser les données de trafic avec des flux d'incidents routiers et la vitesse moyenne pour définir des seuils physiques de congestion.
+\end{itemize}
+
+\section{Conclusion}
+Ce projet a permis de répondre de bout en bout à la problématique de prédiction du trafic urbain et de détection de la congestion en s'appuyant sur \textbf{PySpark}, \textbf{Spark ML}, \textbf{PostgreSQL}, \textbf{Docker} et \textbf{Streamlit}. L'organisation en architecture \textbf{Médaillon (Bronze / Silver / Gold)} et le respect strict du découpage chronologique garantissent la fiabilité scientifique des résultats ($R^2 = 0{,}9438$ avec \texttt{GBTRegressor} et $\text{F1} = 0{,}8984$ avec \texttt{RandomForestClassifier}), tout en offrant une interface décisionnelle claire et prête pour l'exploitation temps réel.
+
+\end{document}
