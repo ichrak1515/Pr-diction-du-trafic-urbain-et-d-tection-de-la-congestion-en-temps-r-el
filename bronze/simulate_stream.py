@@ -3,13 +3,18 @@ Simulateur de flux temps réel pour la Partie 5 (OPTIONNELLE).
 
 Lit les observations futures (issue du jeu de test chronologique, ou à défaut les
 20 % dernières lignes du fichier CSV principal) et dépose périodiquement des
-micro-fichiers CSV dans `data/streaming_input/`.
+micro-fichiers CSV dans `bronze/streaming_input/`.
 """
 
 import csv
+import sys
 import time
 from pathlib import Path
 from typing import List, Tuple
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from config.config import (
     PROCESSED_DATA_DIR,
@@ -46,7 +51,7 @@ def simulate_stream(
     interval_seconds: int = STREAMING_BATCH_INTERVAL_SECONDS,
     max_batches: int = 30,
 ) -> None:
-    """Écrit progressivement des lots CSV dans `data/streaming_input/`."""
+    """Écrit progressivement des lots CSV dans `bronze/streaming_input/`."""
     ensure_directories()
     source_csv, tail_only = _find_source_csv()
 

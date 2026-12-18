@@ -7,8 +7,14 @@ Prédiction volume + Détection congestion -> Enregistrement PostgreSQL
 """
 
 import json
+import sys
 import time
+from pathlib import Path
 from typing import Optional, Tuple
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F

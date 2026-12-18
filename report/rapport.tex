@@ -84,19 +84,29 @@
     \rule{\textwidth}{1.5pt}\\[1.2cm]
 
     {\large \textbf{Technologies utilisées :} Python 3.11, Apache Spark (PySpark, Spark ML, Structured Streaming), PostgreSQL 13/16, Streamlit, Docker Compose}\\[0.5cm]
-    {\large \textbf{Dataset :} \textit{Metro Interstate Traffic Volume} — UCI Machine Learning Repository (ID 492)}\\[1.5cm]
+    {\large \textbf{Dataset :} \textit{Metro Interstate Traffic Volume} — UCI Machine Learning Repository (ID 492)}\\[1.8cm]
 
-    \begin{infobox}{Architecture et périmètre du projet}
-        \begin{itemize}
-            \item \textbf{Architecture Médaillon :} Couches \textbf{Bronze} (données brutes), \textbf{Silver} (nettoyage, EDA, features sans fuite) et \textbf{Gold} (modèles Spark ML, PostgreSQL, restitution BI).
-            \item \textbf{Modélisation Batch :} Comparaison de 3 algorithmes de régression et 3 algorithmes de classification sur découpage chronologique strict (80\,\% / 20\,\%).
-            \item \textbf{Temps réel (Optionnel) :} Conception du pipeline \textit{Apache Spark Structured Streaming} avec simulateur de flux et écriture continue vers PostgreSQL.
-            \item \textbf{Visualisation :} Dashboard interactif Streamlit connecté directement à PostgreSQL.
-        \end{itemize}
-    \end{infobox}
+    \begin{minipage}{0.48\textwidth}
+        \raggedright
+        {\large \textbf{\color{NavyBlue} Réalisé par :}}\\[0.3cm]
+        {\large
+            \begin{itemize}
+                \item Ichrak Saad
+                \item Nour Yahya
+                \item Oumaima Nasri
+                \item Siwar Taghouti
+            \end{itemize}
+        }
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \raggedleft
+        {\large \textbf{\color{NavyBlue} Encadré par :}}\\[0.3cm]
+        {\large Mme Aicha Benjrad}
+    \end{minipage}
 
     \vfill
-    {\large Année universitaire 2026--2027}
+    {\large \textbf{Année universitaire :} 2026--2027}
 \end{titlepage}
 
 % ============================================================================
