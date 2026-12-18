@@ -26,7 +26,7 @@ from config.config import (
     ensure_directories,
     resolve_csv_path,
 )
-from src.database import get_traffic_data
+from gold.database import get_traffic_data
 
 
 def create_spark_session(app_name: str = SPARK_APP_NAME) -> SparkSession:

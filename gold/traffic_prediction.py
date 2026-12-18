@@ -10,8 +10,8 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from config.config import MODELS_DIR, OUTPUTS_DIR, SEED, TARGET_REGRESSION_COL
-from src.evaluation import evaluate_regression, save_spark_model
-from src.preprocessing import build_feature_stages
+from gold.evaluation import evaluate_regression, save_spark_model
+from silver.preprocessing import build_feature_stages
 
 
 def load_best_regression_model() -> PipelineModel:

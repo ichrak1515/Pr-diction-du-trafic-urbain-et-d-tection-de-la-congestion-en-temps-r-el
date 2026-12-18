@@ -21,15 +21,15 @@ from config.config import (
     STREAMING_OUTPUT_DIR,
     ensure_directories,
 )
-from src.congestion_detection import (
+from bronze.data_loader import create_spark_session, get_raw_traffic_schema
+from gold.congestion_detection import (
     INTERMEDIATE_ML_COLS,
     detect_congestion_levels,
     load_best_classification_model,
 )
-from src.data_loader import create_spark_session, get_raw_traffic_schema
-from src.database import initialize_database, insert_traffic_data
-from src.preprocessing import extract_features
-from src.traffic_prediction import load_best_regression_model, predict_traffic_volume
+from gold.database import initialize_database, insert_traffic_data
+from gold.traffic_prediction import load_best_regression_model, predict_traffic_volume
+from silver.preprocessing import extract_features
 
 
 def _load_optional_thresholds() -> Optional[Tuple[float, float]]:

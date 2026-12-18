@@ -24,7 +24,7 @@ from config.config import (
     POSTGRES_HOST,
     POSTGRES_PORT,
 )
-from src.database import (
+from gold.database import (
     get_analytics_artifact,
     get_available_weather_conditions,
     get_congestion_data,
@@ -1401,8 +1401,8 @@ with tab_cls:
 with tab_stream:
     st.subheader("Suivi du flux temps réel (Spark Structured Streaming → PostgreSQL)")
     st.markdown(
-        "Les nouvelles observations simulées par `simulate_stream.py` sont traitées en continu "
-        "par `src/streaming_pipeline.py`, prédites par Spark ML puis stockées dans PostgreSQL "
+        "Les nouvelles observations simulées par `bronze/simulate_stream.py` sont traitées en continu "
+        "par `gold/streaming_pipeline.py`, prédites par Spark ML puis stockées dans PostgreSQL "
         "(`data_source = 'streaming'`)."
     )
 
@@ -1427,8 +1427,8 @@ with tab_stream:
         st.info(
             "Aucune observation `streaming` enregistrée dans PostgreSQL pour le moment.\n\n"
             "Avec Docker Compose, lancez les services streaming (`docker compose --profile streaming up`) ou en local :\n"
-            "- `python -m src.streaming_pipeline`\n"
-            "- `python simulate_stream.py`"
+            "- `python -m gold.streaming_pipeline`\n"
+            "- `python -m bronze.simulate_stream`"
         )
 
 # ===========================================================================
@@ -1443,55 +1443,50 @@ with tab_medallion:
 
     bronze_entries = [
         {
-            "path": "Metro_Interstate_Traffic_Volume.csv",
+            "path": "bronze/Metro_Interstate_Traffic_Volume.csv",
             "category": "Donnée brute",
             "role": "Dataset source UCI ID 492 (48 204 observations horaires brutes)",
         },
         {
-            "path": "src/data_loader.py",
+            "path": "bronze/data_loader.py",
             "category": "Script Ingestion",
             "role": "Création SparkSession, schéma StructType strict et lecture CSV brute",
         },
         {
-            "path": "simulate_stream.py",
+            "path": "bronze/simulate_stream.py",
             "category": "Script Streaming",
             "role": "Générateur de micro-lots CSV bruts pour simuler l'arrivée en continu",
         },
         {
-            "path": "data/streaming_input",
+            "path": "bronze/streaming_input",
             "category": "Dossier brut flux",
             "role": "Zone d'atterrissage des fichiers CSV bruts entrants (Structured Streaming)",
-        },
-        {
-            "path": "data/raw",
-            "category": "Dossier brut repli",
-            "role": "Stockage local de repli si téléchargement UCI automatique",
         },
     ]
 
     silver_entries = [
         {
-            "path": "src/preprocessing.py",
+            "path": "silver/preprocessing.py",
             "category": "Script Transformation",
             "role": "Nettoyage (temp <= 0 K), déduplication date_time, variables cycliques sin/cos, split 80/20",
         },
         {
-            "path": "src/exploration.py",
+            "path": "silver/exploration.py",
             "category": "Script Qualité & EDA",
             "role": "Contrôles de complétude, anomalies capteurs, statistiques et distributions",
         },
         {
-            "path": "data/processed/train.parquet",
+            "path": "silver/processed/train.parquet",
             "category": "Dataset Silver (Parquet)",
             "role": "Jeu d'entraînement nettoyé & enrichi (80 % passé, sans fuite temporelle)",
         },
         {
-            "path": "data/processed/test.parquet",
+            "path": "silver/processed/test.parquet",
             "category": "Dataset Silver (Parquet)",
             "role": "Jeu de test nettoyé & enrichi (20 % futur, évaluation chronologique)",
         },
         {
-            "path": "data/processed/test_stream_source_csv/part-00000.csv",
+            "path": "silver/processed/test_stream_source_csv/part-00000.csv",
             "category": "Source future préparée",
             "role": "Observations futures chronologiques dédiées à la simulation streaming",
         },
@@ -1499,62 +1494,62 @@ with tab_medallion:
 
     gold_entries = [
         {
-            "path": "src/traffic_prediction.py",
+            "path": "gold/traffic_prediction.py",
             "category": "Script ML Régression",
             "role": "Entraînement et prédiction du volume (LinearRegression, RandomForest, GBTRegressor)",
         },
         {
-            "path": "src/congestion_detection.py",
+            "path": "gold/congestion_detection.py",
             "category": "Script ML Classification",
             "role": "Seuils q33/q66 et détection de congestion (Logistic, DecisionTree, RandomForest)",
         },
         {
-            "path": "src/evaluation.py",
+            "path": "gold/evaluation.py",
             "category": "Script Évaluation",
             "role": "Calcul MAE, RMSE, R², Accuracy, Precision, Recall, F1 et matrices de confusion",
         },
         {
-            "path": "src/streaming_pipeline.py",
+            "path": "gold/streaming_pipeline.py",
             "category": "Script Temps Réel",
             "role": "Inférence Spark Structured Streaming + écriture directe vers PostgreSQL",
         },
         {
-            "path": "src/database.py",
+            "path": "gold/database.py",
             "category": "Couche Persistance",
             "role": "Connecteur PostgreSQL (UPSERT, métriques ML, requêtes SQL BI)",
         },
         {
-            "path": "sql/init.sql",
+            "path": "gold/sql/init.sql",
             "category": "Schéma SQL",
             "role": "DDL automatique des tables Gold (traffic_observations, model_evaluations, analytics_artifacts)",
         },
         {
-            "path": "outputs/eda_summary.json",
+            "path": "gold/outputs/eda_summary.json",
             "category": "Artefact Gold (JSON)",
             "role": "Résumé EDA, quantiles et profils horaires agrégés",
         },
         {
-            "path": "outputs/regression_evaluation.json",
+            "path": "gold/outputs/regression_evaluation.json",
             "category": "Artefact Gold (JSON)",
             "role": "Scores comparatifs des modèles de régression",
         },
         {
-            "path": "outputs/classification_evaluation.json",
+            "path": "gold/outputs/classification_evaluation.json",
             "category": "Artefact Gold (JSON)",
             "role": "Scores comparatifs, seuils de congestion et matrices de confusion",
         },
         {
-            "path": "outputs/feature_importances.json",
+            "path": "gold/outputs/feature_importances.json",
             "category": "Artefact Gold (JSON)",
             "role": "Variables les plus influentes (Régression & Classification)",
         },
         {
-            "path": "outputs/split_metadata.json",
+            "path": "gold/outputs/split_metadata.json",
             "category": "Artefact Gold (JSON)",
             "role": "Volumétrie exacte du découpage chronologique Train / Test",
         },
         {
-            "path": "models/classification/congestion_thresholds.json",
+            "path": "gold/models/classification/congestion_thresholds.json",
             "category": "Paramètre Gold (JSON)",
             "role": "Seuils empiriques q33 / q66 appris sur train_df",
         },
@@ -1643,8 +1638,8 @@ with tab_medallion:
     if selected_layer.startswith("🥈") or selected_layer.startswith("📋"):
         st.markdown("#### 🥈 Couche Silver — Fichiers liés")
         st.dataframe(silver_df, use_container_width=True, hide_index=True)
-        train_pq = BASE_DIR / "data" / "processed" / "train.parquet"
-        test_pq = BASE_DIR / "data" / "processed" / "test.parquet"
+        train_pq = BASE_DIR / "silver" / "processed" / "train.parquet"
+        test_pq = BASE_DIR / "silver" / "processed" / "test.parquet"
         if train_pq.is_file() and test_pq.is_file():
             with st.expander("Métadonnées des fichiers Parquet Silver (colonnes & volumétrie)"):
                 train_meta = pq.read_metadata(train_pq)

@@ -7,30 +7,30 @@ from pyspark.ml import PipelineModel
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+from bronze.data_loader import create_spark_session, load_raw_data
 from config.config import CONGESTION_LABELS, OUTPUTS_DIR, ensure_directories
-from src.congestion_detection import (
+from gold.congestion_detection import (
     INTERMEDIATE_ML_COLS,
     apply_congestion_labels,
     detect_congestion_levels,
     train_and_evaluate_congestion_models,
 )
-from src.data_loader import create_spark_session, load_raw_data
-from src.database import (
+from gold.database import (
     initialize_database,
     insert_traffic_data,
     save_analytics_artifact,
     save_model_evaluations,
 )
-from src.evaluation import extract_feature_importances
-from src.exploration import run_exploratory_analysis
-from src.preprocessing import (
+from gold.evaluation import extract_feature_importances
+from gold.traffic_prediction import (
+    predict_traffic_volume,
+    train_and_evaluate_regression_models,
+)
+from silver.exploration import run_exploratory_analysis
+from silver.preprocessing import (
     clean_and_deduplicate_batch,
     save_prepared_splits,
     temporal_train_test_split,
-)
-from src.traffic_prediction import (
-    predict_traffic_volume,
-    train_and_evaluate_regression_models,
 )
 
 

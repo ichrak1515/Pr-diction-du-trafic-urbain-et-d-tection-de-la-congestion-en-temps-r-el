@@ -9,15 +9,12 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Données téléchargées et générées (lourdes ou temporaires)
-data/raw/
-data/processed/
-data/streaming_input/
-data/streaming_output/
-
-# Modèles entraînés et sorties générées
-models/
-outputs/
+# Données générées / temporaires (Couches Bronze / Silver / Gold)
+bronze/streaming_input/
+silver/processed/
+gold/streaming_output/
+gold/models/
+gold/outputs/
 
 # Spark / Hadoop / IDE
 metastore_db/

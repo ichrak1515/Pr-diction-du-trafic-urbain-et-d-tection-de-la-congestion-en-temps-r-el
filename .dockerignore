@@ -9,10 +9,10 @@ env/
 .vscode/
 .idea/
 .ipynb_checkpoints/
-data/processed/
-data/streaming_input/
-data/streaming_output/
-models/
-outputs/
+silver/processed/
+bronze/streaming_input/
+gold/streaming_output/
+gold/models/
+gold/outputs/
 metastore_db/
 derby.log

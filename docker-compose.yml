@@ -11,7 +11,7 @@ services:
       - "${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./sql/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./gold/sql/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-traffic_user} -d ${POSTGRES_DB:-traffic_db}"]
       interval: 5s
@@ -36,9 +36,10 @@ services:
       SPARK_MASTER: ${SPARK_MASTER:-local[*]}
       SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-8}
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./outputs:/app/outputs
+      - ./bronze/streaming_input:/app/bronze/streaming_input
+      - ./silver/processed:/app/silver/processed
+      - ./gold/models:/app/gold/models
+      - ./gold/outputs:/app/gold/outputs
     command: ["python", "main.py"]
     restart: "no"
 
@@ -61,9 +62,10 @@ services:
     ports:
       - "8501:8501"
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./outputs:/app/outputs
+      - ./bronze/streaming_input:/app/bronze/streaming_input
+      - ./silver/processed:/app/silver/processed
+      - ./gold/models:/app/gold/models
+      - ./gold/outputs:/app/gold/outputs
     command:
       [
         "streamlit",
@@ -94,10 +96,12 @@ services:
       SPARK_MASTER: ${SPARK_MASTER:-local[*]}
       SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-8}
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./outputs:/app/outputs
-    command: ["python", "-m", "src.streaming_pipeline"]
+      - ./bronze/streaming_input:/app/bronze/streaming_input
+      - ./silver/processed:/app/silver/processed
+      - ./gold/models:/app/gold/models
+      - ./gold/outputs:/app/gold/outputs
+      - ./gold/streaming_output:/app/gold/streaming_output
+    command: ["python", "-m", "gold.streaming_pipeline"]
     restart: unless-stopped
 
   stream-simulator:
@@ -112,8 +116,9 @@ services:
       STREAMING_BATCH_INTERVAL_SECONDS: ${STREAMING_BATCH_INTERVAL_SECONDS:-3}
       STREAMING_ROWS_PER_FILE: ${STREAMING_ROWS_PER_FILE:-10}
     volumes:
-      - ./data:/app/data
-    command: ["python", "simulate_stream.py"]
+      - ./bronze/streaming_input:/app/bronze/streaming_input
+      - ./silver/processed:/app/silver/processed
+    command: ["python", "-m", "bronze.simulate_stream"]
     restart: "no"
 
 volumes:

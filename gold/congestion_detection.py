@@ -21,12 +21,12 @@ from config.config import (
     TARGET_CLASSIFICATION_COL,
     TARGET_REGRESSION_COL,
 )
-from src.evaluation import (
+from gold.evaluation import (
     compute_confusion_matrix,
     evaluate_classification,
     save_spark_model,
 )
-from src.preprocessing import build_feature_stages
+from silver.preprocessing import build_feature_stages
 
 INTERMEDIATE_ML_COLS = [
     "weather_main_idx",

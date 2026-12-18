@@ -17,14 +17,15 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-# Copie du code source, du thème Streamlit et du dataset CSV local
+# Copie de l'architecture Médaillon (Bronze / Silver / Gold), config et dashboard
 COPY config/ ./config/
-COPY src/ ./src/
-COPY sql/ ./sql/
+COPY bronze/ ./bronze/
+COPY silver/ ./silver/
+COPY gold/ ./gold/
 COPY .streamlit/ ./.streamlit/
-COPY main.py dashboard.py simulate_stream.py Metro_Interstate_Traffic_Volume.csv ./
+COPY main.py dashboard.py ./
 
 # Création des répertoires de travail persistants
-RUN mkdir -p data/raw data/processed data/streaming_input data/streaming_output models outputs
+RUN mkdir -p bronze/streaming_input silver/processed gold/models/regression gold/models/classification gold/outputs gold/streaming_output
 
 EXPOSE 8501

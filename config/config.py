@@ -4,16 +4,19 @@
 import os
 from pathlib import Path
 
-# Chemins de base du projet
+# Chemins de base du projet (Architecture Médaillon : Bronze / Silver / Gold)
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-RAW_DATA_DIR = DATA_DIR / "raw"
-PROCESSED_DATA_DIR = DATA_DIR / "processed"
-STREAMING_INPUT_DIR = DATA_DIR / "streaming_input"
-STREAMING_OUTPUT_DIR = DATA_DIR / "streaming_output"
-MODELS_DIR = BASE_DIR / "models"
-OUTPUTS_DIR = BASE_DIR / "outputs"
-SQL_INIT_PATH = BASE_DIR / "sql" / "init.sql"
+BRONZE_DIR = BASE_DIR / "bronze"
+SILVER_DIR = BASE_DIR / "silver"
+GOLD_DIR = BASE_DIR / "gold"
+
+RAW_DATA_DIR = BRONZE_DIR
+STREAMING_INPUT_DIR = BRONZE_DIR / "streaming_input"
+PROCESSED_DATA_DIR = SILVER_DIR / "processed"
+MODELS_DIR = GOLD_DIR / "models"
+OUTPUTS_DIR = GOLD_DIR / "outputs"
+STREAMING_OUTPUT_DIR = GOLD_DIR / "streaming_output"
+SQL_INIT_PATH = GOLD_DIR / "sql" / "init.sql"
 
 # Dataset UCI : Metro Interstate Traffic Volume (ID 492)
 UCI_DATASET_ID = 492
@@ -22,9 +25,10 @@ UCI_DOWNLOAD_URL = (
     "metro+interstate+traffic+volume.zip"
 )
 RAW_CSV_FILENAME = "Metro_Interstate_Traffic_Volume.csv"
-# Priorité au CSV présent à la racine du projet, sinon data/raw/
+# Priorité au CSV dans bronze/, sinon racine du projet
+BRONZE_CSV_PATH = BRONZE_DIR / RAW_CSV_FILENAME
 ROOT_CSV_PATH = BASE_DIR / RAW_CSV_FILENAME
-RAW_CSV_PATH = ROOT_CSV_PATH if ROOT_CSV_PATH.exists() else (RAW_DATA_DIR / RAW_CSV_FILENAME)
+RAW_CSV_PATH = BRONZE_CSV_PATH if BRONZE_CSV_PATH.exists() else ROOT_CSV_PATH
 
 # Paramètres Spark
 SPARK_APP_NAME = os.getenv("SPARK_APP_NAME", "MetroTrafficPredictionAndCongestion")
@@ -92,10 +96,12 @@ def get_database_url() -> str:
 
 
 def resolve_csv_path() -> Path:
-    """Retourne le chemin existant du dataset CSV (racine du projet en priorité)."""
+    """Retourne le chemin du dataset CSV brut (couche Bronze en priorité)."""
+    if BRONZE_CSV_PATH.exists():
+        return BRONZE_CSV_PATH
     if ROOT_CSV_PATH.exists():
         return ROOT_CSV_PATH
-    return RAW_DATA_DIR / RAW_CSV_FILENAME
+    return BRONZE_CSV_PATH
 
 
 def ensure_directories() -> None:

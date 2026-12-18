@@ -88,38 +88,49 @@ PostgreSQL est retenu comme base relationnelle centrale car il est robuste, stan
 ## 4. Dataset
 
 - **Nom** : *Metro Interstate Traffic Volume* (UCI Machine Learning Repository — ID `492`)
-- **Fichier local** : `Metro_Interstate_Traffic_Volume.csv` (48 204 observations horaires entre octobre 2012 et septembre 2018 sur l’autoroute I-94, Minneapolis–Saint Paul)
+- **Fichier local** : `bronze/Metro_Interstate_Traffic_Volume.csv` (48 204 observations horaires entre octobre 2012 et septembre 2018 sur l’autoroute I-94, Minneapolis–Saint Paul)
 - **Colonnes** : `holiday`, `temp`, `rain_1h`, `snow_1h`, `clouds_all`, `weather_main`, `weather_description`, `date_time`, `traffic_volume`
 
 ---
 
-## 5. Structure des fichiers
+## 5. Structure des fichiers (Architecture Médaillon Bronze / Silver / Gold)
 
 ```text
 big data/
+├── bronze/                                  # 🥉 Couche Bronze : données brutes & ingestion
+│   ├── __init__.py
+│   ├── data_loader.py                       # SparkSession, schéma StructType, lecture CSV / PostgreSQL
+│   ├── simulate_stream.py                   # Simulateur d'arrivée continue de micro-lots CSV
+│   ├── Metro_Interstate_Traffic_Volume.csv  # Dataset source brut (UCI ID 492)
+│   └── streaming_input/                     # Zone d'atterrissage du flux brut
+├── silver/                                  # 🥈 Couche Silver : EDA, nettoyage & features
+│   ├── __init__.py
+│   ├── exploration.py                       # Partie 1 : Analyse Exploratoire des Données (EDA)
+│   ├── preprocessing.py                     # Partie 2 : Nettoyage, features cycliques, split 80/20
+│   └── processed/                           # Fichiers Parquet préparés (train.parquet, test.parquet)
+├── gold/                                    # 🥇 Couche Gold : ML, PostgreSQL, Streaming & BI
+│   ├── __init__.py
+│   ├── traffic_prediction.py                # Partie 3 : Régression Spark ML (LR, RF, GBT)
+│   ├── congestion_detection.py              # Partie 4 : Seuils de congestion & Classification Spark ML
+│   ├── evaluation.py                        # Métriques MAE, RMSE, R², Accuracy, Precision, Recall, F1
+│   ├── streaming_pipeline.py                # Partie 5 (optionnelle) : Structured Streaming -> PostgreSQL
+│   ├── database.py                          # Couche d'accès PostgreSQL (UPSERT, requêtes BI)
+│   ├── sql/
+│   │   └── init.sql                         # Script SQL de création automatique des tables et index
+│   ├── models/                              # Modèles entraînés & seuils de congestion
+│   ├── outputs/                             # Résumés JSON (EDA, évaluations, importances)
+│   └── streaming_output/                    # Checkpoints & sorties streaming
 ├── config/
 │   ├── __init__.py
-│   └── config.py                        # Paramètres Spark, ML, chemins et variables d'env PostgreSQL
-├── sql/
-│   └── init.sql                         # Script SQL de création automatique des tables et index
-├── src/
-│   ├── __init__.py
-│   ├── database.py                      # Couche d'accès PostgreSQL (connexion, upsert, requêtes)
-│   ├── data_loader.py                   # SparkSession, lecture CSV (UCI 492) et lecture PostgreSQL
-│   ├── exploration.py                   # Partie 1 : Analyse Exploratoire des Données (EDA)
-│   ├── preprocessing.py                 # Partie 2 : Nettoyage, features et split chronologique 80/20
-│   ├── traffic_prediction.py            # Partie 3 : Régression Spark ML (LR, RF, GBT)
-│   ├── congestion_detection.py          # Partie 4 : Seuils de congestion & Classification Spark ML
-│   ├── evaluation.py                    # Calcul MAE, RMSE, R², Accuracy, Precision, Recall, F1
-│   └── streaming_pipeline.py            # Partie 5 (optionnelle) : Structured Streaming -> PostgreSQL
-├── Metro_Interstate_Traffic_Volume.csv  # Dataset source local
-├── main.py                              # Orchestrateur batch (CSV -> PySpark -> PostgreSQL)
-├── dashboard.py                         # Dashboard Streamlit connecté à PostgreSQL
-├── simulate_stream.py                   # Simulateur d'arrivée continue de nouvelles données
-├── Dockerfile                           # Image Python + Java (JRE) + PySpark + Streamlit
-├── docker-compose.yml                   # Services postgres, spark-pipeline, streamlit (+ streaming)
+│   └── config.py                            # Chemins Médaillon, paramètres Spark, ML et env PostgreSQL
+├── .streamlit/
+│   └── config.toml                          # Thème sombre professionnel Streamlit
+├── main.py                                  # Orchestrateur batch (Bronze -> Silver -> Gold)
+├── dashboard.py                             # Dashboard Streamlit connecté à PostgreSQL (Gold)
+├── Dockerfile                               # Image Python + Java (JRE) + PySpark + Streamlit
+├── docker-compose.yml                       # Services postgres, spark-pipeline, streamlit (+ streaming)
 ├── .dockerignore
-├── .env.example                         # Exemple de variables d'environnement
+├── .env.example                             # Exemple de variables d'environnement
 ├── requirements.txt
 └── README.md
 ```
@@ -128,7 +139,7 @@ big data/
 
 ## 6. Base de données
 
-Le script [sql/init.sql](sql/init.sql) est exécuté automatiquement au démarrage du container PostgreSQL (`/docker-entrypoint-initdb.d/01_init.sql`) et vérifié au démarrage Python via `initialize_database()` :
+Le script [gold/sql/init.sql](gold/sql/init.sql) est exécuté automatiquement au démarrage du container PostgreSQL (`/docker-entrypoint-initdb.d/01_init.sql`) et vérifié au démarrage Python via `initialize_database()` :
 - **`traffic_observations`** : stocke les observations horaires (`date_time`, `holiday`, `temp`, `temp_celsius`, `rain_1h`, `snow_1h`, `clouds_all`, `weather_main`, `weather_description`, `traffic_volume`), les sorties ML (`predicted_traffic_volume`, `congestion_level`, `predicted_congestion_level`, `congestion_alert`), la provenance (`data_source` : `'batch'` ou `'streaming'`) et `prediction_timestamp`. Contrainte d’unicité `(date_time, data_source)` pour éviter les doublons lors des ré-exécutions.
 - **`model_evaluations`** : stocke les métriques comparatives des modèles (`LinearRegression`, `RandomForestRegressor`, `GBTRegressor`, `LogisticRegression`, `DecisionTreeClassifier`, `RandomForestClassifier`) et les seuils de congestion `q33`/`q66`.
 - **`analytics_artifacts`** : stocke les résumés structurés (`eda_summary`, `split_metadata`, `feature_importances`).
@@ -189,7 +200,7 @@ docker compose up
 Le service `spark-pipeline` va automatiquement :
 - attendre le `healthcheck` de PostgreSQL ;
 - vérifier/initialiser les tables SQL ;
-- charger `Metro_Interstate_Traffic_Volume.csv` avec PySpark ;
+- charger `bronze/Metro_Interstate_Traffic_Volume.csv` avec PySpark ;
 - exécuter l’EDA, le preprocessing, l’entraînement et l’évaluation des modèles Spark ML ;
 - enregistrer toutes les observations, prédictions, niveaux de congestion et métriques dans PostgreSQL.
 
@@ -207,12 +218,14 @@ Une fois les containers démarrés, ouvrez dans votre navigateur :
 
 ## 12. Lancement du streaming (Partie 5 optionnelle)
 
-Assurez-vous que le pipeline batch (`spark-pipeline`) a terminé l’entraînement et sauvegardé les modèles dans `models/`.  
+Assurez-vous que le pipeline batch (`spark-pipeline`) a terminé l’entraînement et sauvegardé les modèles dans `gold/models/`.  
 Puis lancez les deux services streaming avec le profil dédié :
 
 ```bash
 docker compose --profile streaming up
 ```
+
+*(En exécution locale hors Docker : `python -m gold.streaming_pipeline` dans un terminal et `python -m bronze.simulate_stream` dans un second terminal.)*
 
 Les lots CSV simulés par `stream-simulator` sont consommés en continu par `spark-streaming`, prédits avec les modèles Spark ML sauvegardés et insérés dans PostgreSQL (`data_source = 'streaming'`). Rafraîchissez le dashboard Streamlit (onglet **Streaming Temps Réel**) pour voir les nouvelles prédictions et alertes apparaître.
 
