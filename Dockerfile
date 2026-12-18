@@ -17,10 +17,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-# Copie du code source et du dataset CSV local
+# Copie du code source, du thème Streamlit et du dataset CSV local
 COPY config/ ./config/
 COPY src/ ./src/
 COPY sql/ ./sql/
+COPY .streamlit/ ./.streamlit/
 COPY main.py dashboard.py simulate_stream.py Metro_Interstate_Traffic_Volume.csv ./
 
 # Création des répertoires de travail persistants
