@@ -1,5 +1,6 @@
 """Couche d'accès à la base de données PostgreSQL pour PySpark, Streaming et Streamlit."""
 
+from contextlib import closing
 import datetime as dt
 import json
 import time
@@ -48,7 +49,7 @@ def wait_for_postgres(max_retries: int = 15, delay_seconds: int = 2) -> None:
     last_error: Optional[Exception] = None
     for attempt in range(1, max_retries + 1):
         try:
-            with get_connection() as conn:
+            with closing(get_connection()) as conn:
                 with conn.cursor() as cur:
                     cur.execute("SELECT 1;")
             return
@@ -66,7 +67,7 @@ def wait_for_postgres(max_retries: int = 15, delay_seconds: int = 2) -> None:
 
 def initialize_database(max_retries: int = 15) -> None:
     """
-    Exécute le script `sql/init.sql` pour garantir l'existence des tables et index,
+    Exécute le script `gold/sql/init.sql` pour garantir l'existence des tables et index,
     que PostgreSQL soit lancé via Docker ou en local.
     """
     wait_for_postgres(max_retries=max_retries)
@@ -74,17 +75,34 @@ def initialize_database(max_retries: int = 15) -> None:
         raise FileNotFoundError(f"Script SQL d'initialisation introuvable : {SQL_INIT_PATH}")
 
     ddl_sql = SQL_INIT_PATH.read_text(encoding="utf-8")
-    with get_connection() as conn:
+    with closing(get_connection()) as conn:
         with conn.cursor() as cur:
             cur.execute(ddl_sql)
         conn.commit()
     print("[DATABASE] Schéma PostgreSQL initialisé/vérifié avec succès.")
 
 
+def _read_sql(query: str, params: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
+    """Exécute une requête SQL SELECT via psycopg2 et retourne un DataFrame pandas."""
+    with closing(get_connection()) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+            rows = cur.fetchall()
+            columns = [desc[0] for desc in (cur.description or [])]
+    return pd.DataFrame(rows, columns=columns)
+
+
 def _to_python_scalar(val: Any) -> Any:
     """Convertit les NaN/NaT pandas ou types numpy en valeurs Python natives compatibles SQL."""
-    if val is None or pd.isna(val):
+    if val is None:
         return None
+    if isinstance(val, (list, tuple, dict, set)):
+        return val
+    try:
+        if bool(pd.isna(val)):
+            return None
+    except (TypeError, ValueError):
+        pass
     if hasattr(val, "item"):
         return val.item()
     return val
@@ -176,7 +194,7 @@ def insert_traffic_data(
         "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)"
     )
 
-    with get_connection() as conn:
+    with closing(get_connection()) as conn:
         with conn.cursor() as cur:
             execute_values(cur, upsert_sql, records, template=template, page_size=page_size)
         conn.commit()
@@ -201,7 +219,7 @@ def save_model_evaluations(
             extra_json = EXCLUDED.extra_json,
             evaluated_at = CURRENT_TIMESTAMP;
     """
-    with get_connection() as conn:
+    with closing(get_connection()) as conn:
         with conn.cursor() as cur:
             for model_name, metrics in metrics_by_model.items():
                 cur.execute(
@@ -226,7 +244,7 @@ def save_analytics_artifact(artifact_key: str, payload: Any) -> None:
             payload = EXCLUDED.payload,
             updated_at = CURRENT_TIMESTAMP;
     """
-    with get_connection() as conn:
+    with closing(get_connection()) as conn:
         with conn.cursor() as cur:
             cur.execute(sql, (artifact_key, json.dumps(payload, ensure_ascii=False)))
         conn.commit()
@@ -254,7 +272,7 @@ def get_traffic_data(
         ORDER BY date_time {order_dir}
         LIMIT %(limit)s
     """
-    return pd.read_sql(query, get_engine(), params=params)
+    return _read_sql(query, params=params)
 
 
 def get_latest_predictions(
@@ -277,7 +295,7 @@ def get_latest_predictions(
         ORDER BY date_time DESC
         LIMIT %(limit)s
     """
-    return pd.read_sql(query, get_engine(), params=params)
+    return _read_sql(query, params=params)
 
 
 def get_congestion_data(data_source: Optional[str] = None) -> pd.DataFrame:
@@ -299,7 +317,7 @@ def get_congestion_data(data_source: Optional[str] = None) -> pd.DataFrame:
         GROUP BY 1
         ORDER BY total_observations DESC
     """
-    return pd.read_sql(query, get_engine(), params=params)
+    return _read_sql(query, params=params)
 
 
 def get_traffic_overview_stats() -> Dict[str, Any]:
@@ -316,11 +334,11 @@ def get_traffic_overview_stats() -> Dict[str, Any]:
             MAX(date_time) AS max_date_time
         FROM traffic_observations
     """
-    df = pd.read_sql(query, get_engine())
+    df = _read_sql(query)
     if df.empty:
         return {}
     row = df.iloc[0].to_dict()
-    return {k: (None if pd.isna(v) else v) for k, v in row.items()}
+    return {str(k): (None if pd.isna(v) else v) for k, v in row.items()}
 
 
 def get_hourly_profile_from_db() -> pd.DataFrame:
@@ -335,7 +353,7 @@ def get_hourly_profile_from_db() -> pd.DataFrame:
         GROUP BY 1
         ORDER BY 1
     """
-    return pd.read_sql(query, get_engine())
+    return _read_sql(query)
 
 
 def get_model_evaluations(task_type: str) -> Optional[Dict[str, Any]]:
@@ -346,7 +364,7 @@ def get_model_evaluations(task_type: str) -> Optional[Dict[str, Any]]:
         WHERE task_type = %(task_type)s
         ORDER BY id ASC
     """
-    df = pd.read_sql(query, get_engine(), params={"task_type": task_type})
+    df = _read_sql(query, params={"task_type": task_type})
     if df.empty:
         return None
 
@@ -354,9 +372,9 @@ def get_model_evaluations(task_type: str) -> Optional[Dict[str, Any]]:
     best_model = None
     extra_json: Dict[str, Any] = {}
     for _, row in df.iterrows():
-        m_name = row["model_name"]
+        m_name = str(row["model_name"])
         metrics_by_model[m_name] = _parse_json_value(row["metrics_json"])
-        if row["is_best"]:
+        if bool(row["is_best"]):
             best_model = m_name
         if row["extra_json"]:
             extra_json = _parse_json_value(row["extra_json"])
@@ -375,7 +393,7 @@ def get_analytics_artifact(artifact_key: str) -> Optional[Any]:
         FROM analytics_artifacts
         WHERE artifact_key = %(artifact_key)s
     """
-    df = pd.read_sql(query, get_engine(), params={"artifact_key": artifact_key})
+    df = _read_sql(query, params={"artifact_key": artifact_key})
     if df.empty:
         return None
     return _parse_json_value(df.iloc[0]["payload"])
@@ -407,7 +425,7 @@ def get_predictions_for_date(target_date: dt.date) -> pd.DataFrame:
         WHERE DATE(date_time) = %(target_date)s
         ORDER BY date_time ASC
     """
-    return pd.read_sql(query, get_engine(), params={"target_date": target_date})
+    return _read_sql(query, params={"target_date": target_date})
 
 
 def get_available_weather_conditions() -> List[str]:
@@ -418,7 +436,7 @@ def get_available_weather_conditions() -> List[str]:
         WHERE weather_main IS NOT NULL
         ORDER BY weather_main ASC
     """
-    df = pd.read_sql(query, get_engine())
+    df = _read_sql(query)
     return [str(val) for val in df["weather_main"].tolist()]
 
 
@@ -464,7 +482,7 @@ def get_day_of_week_forecast(
         GROUP BY 1
         ORDER BY 1
     """
-    hourly_df = pd.read_sql(hourly_query, get_engine(), params=params)
+    hourly_df = _read_sql(hourly_query, params=params)
 
     summary_query = f"""
         SELECT
@@ -482,11 +500,11 @@ def get_day_of_week_forecast(
         FROM traffic_observations
         WHERE {where_sql}
     """
-    summary_df = pd.read_sql(summary_query, get_engine(), params=params)
+    summary_df = _read_sql(summary_query, params=params)
     summary: Dict[str, Any] = {}
     if not summary_df.empty:
         summary = {
-            k: (None if pd.isna(v) else v)
+            str(k): (None if pd.isna(v) else v)
             for k, v in summary_df.iloc[0].to_dict().items()
         }
     return hourly_df, summary
@@ -513,7 +531,7 @@ def get_medallion_db_stats() -> List[Dict[str, Any]]:
                MAX(updated_at) AS last_updated
         FROM analytics_artifacts
     """
-    df = pd.read_sql(query, get_engine())
+    df = _read_sql(query)
     return [
         {str(k): v for k, v in row.items()}
         for row in df.to_dict(orient="records")
