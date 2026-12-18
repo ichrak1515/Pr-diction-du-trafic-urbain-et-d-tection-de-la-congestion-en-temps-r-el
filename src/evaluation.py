@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Literal, Tuple
 
 from pyspark.ml import PipelineModel
 from pyspark.ml.evaluation import MulticlassClassificationEvaluator, RegressionEvaluator
@@ -56,13 +56,19 @@ def evaluate_classification(
     predictions: DataFrame, label_col: str = "congestion_label"
 ) -> Dict[str, float]:
     """Calcule Accuracy, Precision pondérée, Recall pondéré et F1-score pondéré."""
-    metrics = {}
-    for key, spark_metric in [
+    metric_specs: List[
+        Tuple[
+            str,
+            Literal["accuracy", "weightedPrecision", "weightedRecall", "f1"],
+        ]
+    ] = [
         ("accuracy", "accuracy"),
         ("weighted_precision", "weightedPrecision"),
         ("weighted_recall", "weightedRecall"),
         ("f1", "f1"),
-    ]:
+    ]
+    metrics = {}
+    for key, spark_metric in metric_specs:
         evaluator = MulticlassClassificationEvaluator(
             labelCol=label_col, predictionCol="prediction", metricName=spark_metric
         )

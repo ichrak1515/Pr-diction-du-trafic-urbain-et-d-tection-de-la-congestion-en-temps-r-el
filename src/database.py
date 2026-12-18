@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import pandas as pd
 import psycopg2
@@ -94,7 +94,7 @@ def _to_int_scalar(val: Any) -> Optional[int]:
     scalar = _to_python_scalar(val)
     if scalar is None:
         return None
-    return int(round(float(scalar)))
+    return round(float(scalar))
 
 
 def _parse_json_value(val: Any) -> Any:
@@ -105,7 +105,7 @@ def _parse_json_value(val: Any) -> Any:
 
 
 def insert_traffic_data(
-    rows: Iterable[Dict[str, Any]],
+    rows: Iterable[Mapping[Any, Any]],
     default_source: str = "batch",
     page_size: int = 1000,
 ) -> int:
