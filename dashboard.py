@@ -6,6 +6,7 @@ Toutes les données, statistiques, prédictions et évaluations sont interrogée
 directement depuis PostgreSQL (aucune lecture directe du CSV par Streamlit).
 """
 
+import datetime as dt
 import subprocess
 import sys
 from typing import Any, Dict, Optional
@@ -22,10 +23,13 @@ from config.config import (
 )
 from src.database import (
     get_analytics_artifact,
+    get_available_weather_conditions,
     get_congestion_data,
+    get_day_of_week_forecast,
     get_hourly_profile_from_db,
     get_latest_predictions,
     get_model_evaluations,
+    get_predictions_for_date,
     get_traffic_data,
     get_traffic_overview_stats,
     initialize_database,
@@ -162,9 +166,10 @@ if not db_connected:
     )
     st.stop()
 
-tab_overview, tab_eda, tab_reg, tab_cls, tab_stream = st.tabs(
+tab_overview, tab_day, tab_eda, tab_reg, tab_cls, tab_stream = st.tabs(
     [
         "📊 Vue d'ensemble",
+        "📅 Prédiction par Jour",
         "🔍 Dataset & EDA",
         "📈 Prédiction du trafic (Régression)",
         "🚧 Détection de la congestion (Classification)",
@@ -546,3 +551,270 @@ with tab_stream:
             "- `python -m src.streaming_pipeline`\n"
             "- `python simulate_stream.py`"
         )
+
+# ===========================================================================
+# TAB 6 : PRÉDICTION & MÉTÉO PAR JOUR (PostgreSQL)
+# ===========================================================================
+with tab_day:
+    st.subheader("Météo, volume de trafic et congestion selon le jour (PostgreSQL)")
+
+    total_rows_day = int(db_stats.get("total_rows") or 0)
+    if total_rows_day == 0:
+        render_missing_notice("traffic_observations")
+    else:
+        day_mode = st.radio(
+            "Choisissez le mode d'analyse :",
+            options=[
+                "📆 Jour précis du calendrier (données & prédictions Spark ML)",
+                "🗓️ Profil par jour de la semaine (Lundi à Dimanche)",
+            ],
+            horizontal=True,
+        )
+
+        # -------------------------------------------------------------------
+        # MODE 1 : JOUR PRÉCIS DU CALENDRIER
+        # -------------------------------------------------------------------
+        if day_mode.startswith("📆"):
+            min_raw = db_stats.get("min_date_time")
+            max_raw = db_stats.get("max_date_time")
+            min_ts = (
+                pd.Timestamp(str(min_raw)).date()
+                if min_raw is not None
+                else dt.date(2012, 10, 2)
+            )
+            max_ts = (
+                pd.Timestamp(str(max_raw)).date()
+                if max_raw is not None
+                else dt.date(2018, 9, 30)
+            )
+            default_day = max_ts
+
+            selected_date = st.date_input(
+                "Sélectionnez une date :",
+                value=default_day,
+                min_value=min_ts,
+                max_value=max_ts,
+            )
+
+            day_df = get_predictions_for_date(selected_date)
+            if day_df.empty:
+                st.warning(
+                    f"Aucune observation enregistrée dans PostgreSQL pour le {selected_date}."
+                )
+            else:
+                st.markdown(f"### Bilan du **{selected_date.strftime('%d/%m/%Y')}**")
+
+                # Météo du jour
+                dom_weather = str(day_df["weather_main"].mode().iloc[0])
+                dom_desc = str(day_df["weather_description"].mode().iloc[0])
+                avg_temp = float(day_df["temp_celsius"].mean())
+                min_temp = float(day_df["temp_celsius"].min())
+                max_temp = float(day_df["temp_celsius"].max())
+                total_rain = float(day_df["rain_1h"].fillna(0).sum())
+                total_snow = float(day_df["snow_1h"].fillna(0).sum())
+                avg_clouds = float(day_df["clouds_all"].mean())
+                holidays = [
+                    str(h)
+                    for h in day_df["holiday"].dropna().unique()
+                    if str(h) != "None"
+                ]
+                holiday_label = ", ".join(holidays) if holidays else "Jour normal"
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Météo dominante", dom_weather, dom_desc)
+                m2.metric(
+                    "Température moyenne",
+                    f"{avg_temp:.1f} °C",
+                    f"Min {min_temp:.1f} °C / Max {max_temp:.1f} °C",
+                )
+                m3.metric(
+                    "Précipitations / Neige",
+                    f"{total_rain:.1f} mm pluie",
+                    f"{total_snow:.1f} mm neige | Nuages {avg_clouds:.0f}%",
+                )
+                m4.metric("Calendrier", holiday_label, f"{len(day_df)} heures observées")
+
+                # Trafic & Congestion du jour
+                avg_real = float(day_df["traffic_volume"].mean())
+                avg_pred = float(day_df["predicted_traffic_volume"].mean())
+                peak_day_row = (
+                    day_df.sort_values("predicted_traffic_volume", ascending=False)
+                    .iloc[0]
+                    .to_dict()
+                )
+                peak_hour = int(peak_day_row["hour"])
+                peak_pred = float(peak_day_row["predicted_traffic_volume"])
+                dom_cong = str(day_df["predicted_congestion_level"].mode().iloc[0])
+                alert_hours = (day_df["congestion_alert"] == "ALERTE_CONGESTION").sum()
+
+                t1, t2, t3, t4 = st.columns(4)
+                t1.metric("Volume réel moyen", f"{avg_real:,.0f} véh/h".replace(",", " "))
+                t2.metric("Volume prédit moyen", f"{avg_pred:,.0f} véh/h".replace(",", " "))
+                t3.metric("Pic prédit", f"{peak_pred:,.0f} véh/h".replace(",", " "), f"à {peak_hour:02d}h00")
+                t4.metric(
+                    "Congestion dominante",
+                    dom_cong,
+                    f"{alert_hours} h en alerte congestion",
+                )
+
+                st.markdown("#### Évolution heure par heure : Volume réel vs Volume prédit")
+                chart_day = day_df.set_index("hour")[
+                    ["traffic_volume", "predicted_traffic_volume"]
+                ].rename(
+                    columns={
+                        "traffic_volume": "Volume réel",
+                        "predicted_traffic_volume": "Volume prédit (Spark ML)",
+                    }
+                )
+                st.line_chart(chart_day)
+
+                st.markdown("#### Détail horaire complet (Météo, Trafic, Congestion)")
+                st.dataframe(
+                    day_df[
+                        [
+                            "hour",
+                            "weather_main",
+                            "weather_description",
+                            "temp_celsius",
+                            "rain_1h",
+                            "snow_1h",
+                            "clouds_all",
+                            "traffic_volume",
+                            "predicted_traffic_volume",
+                            "congestion_level",
+                            "predicted_congestion_level",
+                            "congestion_alert",
+                        ]
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+        # -------------------------------------------------------------------
+        # MODE 2 : PRÉVISION PAR JOUR DE LA SEMAINE & SAISON / MÉTÉO
+        # -------------------------------------------------------------------
+        else:
+            dow_options = {
+                "Lundi": 1,
+                "Mardi": 2,
+                "Mercredi": 3,
+                "Jeudi": 4,
+                "Vendredi": 5,
+                "Samedi": 6,
+                "Dimanche": 7,
+            }
+            month_options: Dict[str, Optional[int]] = {
+                "Tous les mois": None,
+                "Janvier": 1,
+                "Février": 2,
+                "Mars": 3,
+                "Avril": 4,
+                "Mai": 5,
+                "Juin": 6,
+                "Juillet": 7,
+                "Août": 8,
+                "Septembre": 9,
+                "Octobre": 10,
+                "Novembre": 11,
+                "Décembre": 12,
+            }
+            weather_list = get_available_weather_conditions()
+            weather_choices = ["Toutes (météo typique observée)"] + weather_list
+
+            f1, f2, f3 = st.columns(3)
+            with f1:
+                selected_day_name = st.selectbox("Jour de la semaine :", list(dow_options.keys()))
+            with f2:
+                selected_month_name = st.selectbox("Mois :", list(month_options.keys()))
+            with f3:
+                selected_weather = st.selectbox("Condition météo :", weather_choices)
+
+            dow_val = dow_options[selected_day_name]
+            month_val = month_options[selected_month_name]
+            weather_val = (
+                None
+                if selected_weather == "Toutes (météo typique observée)"
+                else selected_weather
+            )
+
+            hourly_forecast_df, day_summary = get_day_of_week_forecast(
+                dow_iso=dow_val, month=month_val, weather_main=weather_val
+            )
+
+            if hourly_forecast_df.empty or not day_summary:
+                st.warning(
+                    "Aucune observation ne correspond à cette combinaison jour / mois / météo."
+                )
+            else:
+                st.markdown(
+                    f"### Profil attendu — **{selected_day_name}** "
+                    f"({selected_month_name})"
+                )
+
+                w1, w2, w3, w4 = st.columns(4)
+                w1.metric(
+                    "Météo la plus fréquente",
+                    str(day_summary.get("dominant_weather") or "-"),
+                    str(day_summary.get("dominant_weather_desc") or ""),
+                )
+                w2.metric(
+                    "Température moyenne",
+                    f"{day_summary.get('avg_temp_c')} °C",
+                    f"Min {day_summary.get('min_temp_c')} °C / Max {day_summary.get('max_temp_c')} °C",
+                )
+                w3.metric(
+                    "Nuages & Précipitations moy.",
+                    f"{day_summary.get('avg_clouds')} % nuages",
+                    f"Pluie {day_summary.get('avg_rain_1h')} mm | Neige {day_summary.get('avg_snow_1h')} mm",
+                )
+                w4.metric(
+                    "Volume prédit moyen",
+                    f"{float(day_summary.get('avg_predicted_volume') or 0):,.0f} véh/h".replace(",", " "),
+                    f"Base : {int(day_summary.get('total_hours') or 0):,} heures".replace(",", " "),
+                )
+
+                peak_dow_row = (
+                    hourly_forecast_df.sort_values(
+                        "avg_predicted_volume", ascending=False
+                    )
+                    .iloc[0]
+                    .to_dict()
+                )
+                peak_h = int(peak_dow_row["hour"])
+                peak_v = float(peak_dow_row["avg_predicted_volume"])
+                peak_c = str(peak_dow_row["dominant_congestion"])
+                st.info(
+                    f"Créneau le plus chargé pour **{selected_day_name}** : **{peak_h:02d}h00** "
+                    f"(volume moyen prédit : **{peak_v:,.0f} véh/h**, niveau dominant : **{peak_c}**).".replace(",", " ")
+                )
+
+                st.markdown("#### Courbe horaire attendue (0h–23h)")
+                st.line_chart(
+                    hourly_forecast_df.set_index("hour")[
+                        ["avg_real_volume", "avg_predicted_volume"]
+                    ].rename(
+                        columns={
+                            "avg_real_volume": "Volume réel moyen",
+                            "avg_predicted_volume": "Volume prédit moyen (Spark ML)",
+                        }
+                    )
+                )
+
+                st.markdown("#### Prévisions heure par heure (Météo, Trafic et Risque de congestion)")
+                st.dataframe(
+                    hourly_forecast_df.rename(
+                        columns={
+                            "hour": "Heure",
+                            "nb_obs": "Nb obs.",
+                            "dominant_weather": "Météo dominante",
+                            "avg_temp_c": "Temp moy (°C)",
+                            "avg_clouds": "Nuages (%)",
+                            "avg_real_volume": "Trafic réel moy.",
+                            "avg_predicted_volume": "Trafic prédit moy.",
+                            "dominant_congestion": "Congestion dominante",
+                            "congestion_rate_pct": "% heures congestionnées",
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )

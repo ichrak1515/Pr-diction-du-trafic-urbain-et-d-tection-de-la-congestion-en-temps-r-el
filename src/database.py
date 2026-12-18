@@ -1,5 +1,6 @@
 """Couche d'accès à la base de données PostgreSQL pour PySpark, Streaming et Streamlit."""
 
+import datetime as dt
 import json
 import time
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
@@ -378,3 +379,114 @@ def get_analytics_artifact(artifact_key: str) -> Optional[Any]:
     if df.empty:
         return None
     return _parse_json_value(df.iloc[0]["payload"])
+
+
+def get_predictions_for_date(target_date: dt.date) -> pd.DataFrame:
+    """
+    Récupère toutes les observations horaires et prédictions Spark ML
+    d'une journée précise (`target_date`) depuis PostgreSQL.
+    """
+    query = """
+        SELECT
+            EXTRACT(HOUR FROM date_time)::int AS hour,
+            date_time,
+            holiday,
+            ROUND(temp_celsius::numeric, 1)::double precision AS temp_celsius,
+            ROUND(rain_1h::numeric, 2)::double precision AS rain_1h,
+            ROUND(snow_1h::numeric, 2)::double precision AS snow_1h,
+            clouds_all,
+            weather_main,
+            weather_description,
+            traffic_volume,
+            ROUND(predicted_traffic_volume::numeric, 0)::double precision AS predicted_traffic_volume,
+            congestion_level,
+            predicted_congestion_level,
+            congestion_alert,
+            data_source
+        FROM traffic_observations
+        WHERE DATE(date_time) = %(target_date)s
+        ORDER BY date_time ASC
+    """
+    return pd.read_sql(query, get_engine(), params={"target_date": target_date})
+
+
+def get_available_weather_conditions() -> List[str]:
+    """Retourne la liste des conditions météo (`weather_main`) présentes dans PostgreSQL."""
+    query = """
+        SELECT DISTINCT weather_main
+        FROM traffic_observations
+        WHERE weather_main IS NOT NULL
+        ORDER BY weather_main ASC
+    """
+    df = pd.read_sql(query, get_engine())
+    return [str(val) for val in df["weather_main"].tolist()]
+
+
+def get_day_of_week_forecast(
+    dow_iso: int,
+    month: Optional[int] = None,
+    weather_main: Optional[str] = None,
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """
+    Calcule à partir des données et prédictions Spark ML stockées dans PostgreSQL :
+    - la météo typique (condition dominante, température min/moy/max, pluie, neige, nuages) ;
+    - les prévisions horaires (0h–23h) de volume de trafic et de niveau de congestion.
+    `dow_iso` suit la convention PostgreSQL ISODOW : 1=Lundi .. 7=Dimanche.
+    """
+    params: Dict[str, Any] = {"dow_iso": dow_iso}
+    where_parts = ["EXTRACT(ISODOW FROM date_time)::int = %(dow_iso)s"]
+    if month is not None:
+        where_parts.append("EXTRACT(MONTH FROM date_time)::int = %(month)s")
+        params["month"] = month
+    if weather_main is not None:
+        where_parts.append("weather_main = %(weather_main)s")
+        params["weather_main"] = weather_main
+
+    where_sql = " AND ".join(where_parts)
+
+    hourly_query = f"""
+        SELECT
+            EXTRACT(HOUR FROM date_time)::int AS hour,
+            COUNT(*)::bigint AS nb_obs,
+            ROUND(AVG(traffic_volume)::numeric, 0)::double precision AS avg_real_volume,
+            ROUND(AVG(predicted_traffic_volume)::numeric, 0)::double precision AS avg_predicted_volume,
+            ROUND(AVG(temp_celsius)::numeric, 1)::double precision AS avg_temp_c,
+            ROUND(AVG(clouds_all)::numeric, 0)::double precision AS avg_clouds,
+            MODE() WITHIN GROUP (ORDER BY weather_main) AS dominant_weather,
+            MODE() WITHIN GROUP (ORDER BY predicted_congestion_level) AS dominant_congestion,
+            ROUND(
+                (100.0 * COUNT(*) FILTER (WHERE predicted_congestion_level = 'Congestionne'))
+                / NULLIF(COUNT(*), 0),
+                1
+            )::double precision AS congestion_rate_pct
+        FROM traffic_observations
+        WHERE {where_sql}
+        GROUP BY 1
+        ORDER BY 1
+    """
+    hourly_df = pd.read_sql(hourly_query, get_engine(), params=params)
+
+    summary_query = f"""
+        SELECT
+            COUNT(*)::bigint AS total_hours,
+            MODE() WITHIN GROUP (ORDER BY weather_main) AS dominant_weather,
+            MODE() WITHIN GROUP (ORDER BY weather_description) AS dominant_weather_desc,
+            ROUND(AVG(temp_celsius)::numeric, 1)::double precision AS avg_temp_c,
+            ROUND(MIN(temp_celsius)::numeric, 1)::double precision AS min_temp_c,
+            ROUND(MAX(temp_celsius)::numeric, 1)::double precision AS max_temp_c,
+            ROUND(AVG(rain_1h)::numeric, 2)::double precision AS avg_rain_1h,
+            ROUND(AVG(snow_1h)::numeric, 2)::double precision AS avg_snow_1h,
+            ROUND(AVG(clouds_all)::numeric, 0)::double precision AS avg_clouds,
+            ROUND(AVG(traffic_volume)::numeric, 0)::double precision AS avg_real_volume,
+            ROUND(AVG(predicted_traffic_volume)::numeric, 0)::double precision AS avg_predicted_volume
+        FROM traffic_observations
+        WHERE {where_sql}
+    """
+    summary_df = pd.read_sql(summary_query, get_engine(), params=params)
+    summary: Dict[str, Any] = {}
+    if not summary_df.empty:
+        summary = {
+            k: (None if pd.isna(v) else v)
+            for k, v in summary_df.iloc[0].to_dict().items()
+        }
+    return hourly_df, summary
