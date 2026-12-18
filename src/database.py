@@ -490,3 +490,31 @@ def get_day_of_week_forecast(
             for k, v in summary_df.iloc[0].to_dict().items()
         }
     return hourly_df, summary
+
+
+def get_medallion_db_stats() -> List[Dict[str, Any]]:
+    """Retourne les effectifs en temps réel des tables Gold dans PostgreSQL."""
+    query = """
+        SELECT 'traffic_observations' AS table_name,
+               'Observations enrichies, prédictions volume & alertes congestion' AS role,
+               COUNT(*)::bigint AS row_count,
+               MAX(prediction_timestamp) AS last_updated
+        FROM traffic_observations
+        UNION ALL
+        SELECT 'model_evaluations' AS table_name,
+               'Métriques des modèles Spark ML (Régression & Classification)' AS role,
+               COUNT(*)::bigint AS row_count,
+               MAX(evaluated_at) AS last_updated
+        FROM model_evaluations
+        UNION ALL
+        SELECT 'analytics_artifacts' AS table_name,
+               'Résumés EDA, split chronologique et importances des variables' AS role,
+               COUNT(*)::bigint AS row_count,
+               MAX(updated_at) AS last_updated
+        FROM analytics_artifacts
+    """
+    df = pd.read_sql(query, get_engine())
+    return [
+        {str(k): v for k, v in row.items()}
+        for row in df.to_dict(orient="records")
+    ]

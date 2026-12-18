@@ -9,10 +9,12 @@ directement depuis PostgreSQL (aucune lecture directe du CSV par Streamlit).
 import datetime as dt
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import altair as alt
 import pandas as pd
+import pyarrow.parquet as pq
 import streamlit as st
 
 from config.config import (
@@ -29,6 +31,7 @@ from src.database import (
     get_day_of_week_forecast,
     get_hourly_profile_from_db,
     get_latest_predictions,
+    get_medallion_db_stats,
     get_model_evaluations,
     get_predictions_for_date,
     get_traffic_data,
@@ -113,6 +116,42 @@ st.markdown(
     .winner-meta {
         font-size: 0.88rem;
         color: #CBD5E1;
+    }
+    .medallion-card {
+        border-radius: 14px;
+        padding: 1.15rem 1.25rem;
+        margin-bottom: 0.8rem;
+        min-height: 165px;
+    }
+    .bronze-card {
+        background: linear-gradient(135deg, rgba(180, 83, 9, 0.22), rgba(120, 53, 15, 0.12));
+        border: 1px solid rgba(217, 119, 6, 0.55);
+    }
+    .silver-card {
+        background: linear-gradient(135deg, rgba(148, 163, 184, 0.20), rgba(71, 85, 105, 0.14));
+        border: 1px solid rgba(148, 163, 184, 0.55);
+    }
+    .gold-card {
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.12));
+        border: 1px solid rgba(251, 191, 36, 0.60);
+    }
+    .medallion-badge {
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 0.25rem;
+    }
+    .medallion-title {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: #F8FAFC;
+        margin-bottom: 0.35rem;
+    }
+    .medallion-desc {
+        font-size: 0.86rem;
+        color: #CBD5E1;
+        margin: 0;
     }
     [data-testid="stMetric"] {
         background-color: #111827;
@@ -225,6 +264,67 @@ def render_feature_importance_chart(
         .properties(title=title, height=320)
     )
     st.altair_chart(chart, use_container_width=True)
+
+
+def _format_size(num_bytes: int) -> str:
+    """Formate une taille en octets de façon lisible."""
+    if num_bytes < 1024:
+        return f"{num_bytes} o"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} Ko"
+    return f"{num_bytes / (1024 * 1024):.2f} Mo"
+
+
+def inspect_layer_files(entries: List[Dict[str, str]]) -> Tuple[pd.DataFrame, int, int]:
+    """
+    Inspecte sur le disque les fichiers ou dossiers liés à une couche (Bronze / Silver / Gold).
+    Retourne le DataFrame détaillé, le nombre d'éléments présents et la taille totale en octets.
+    """
+    rows: List[Dict[str, Any]] = []
+    present_count = 0
+    total_bytes = 0
+
+    for item in entries:
+        rel_path = item["path"]
+        full_path = BASE_DIR / rel_path
+        exists = full_path.exists()
+        size_bytes = 0
+        mtime_str = "-"
+
+        if exists:
+            present_count += 1
+            if full_path.is_file():
+                stat = full_path.stat()
+                size_bytes = stat.st_size
+                mtime_str = dt.datetime.fromtimestamp(stat.st_mtime).strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+            else:
+                sub_files = [p for p in full_path.rglob("*") if p.is_file()]
+                size_bytes = sum(p.stat().st_size for p in sub_files)
+                if sub_files:
+                    latest_mtime = max(p.stat().st_mtime for p in sub_files)
+                    mtime_str = dt.datetime.fromtimestamp(latest_mtime).strftime(
+                        "%Y-%m-%d %H:%M"
+                    )
+                else:
+                    mtime_str = dt.datetime.fromtimestamp(
+                        full_path.stat().st_mtime
+                    ).strftime("%Y-%m-%d %H:%M")
+
+        total_bytes += size_bytes
+        rows.append(
+            {
+                "Fichier / Dossier": rel_path,
+                "Catégorie": item["category"],
+                "Rôle dans la couche": item["role"],
+                "Statut": "✅ Présent" if exists else "⏳ Absent",
+                "Taille": _format_size(size_bytes) if exists else "-",
+                "Dernière maj": mtime_str,
+            }
+        )
+
+    return pd.DataFrame(rows), present_count, total_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +455,7 @@ if not db_connected:
 
 (
     tab_overview,
+    tab_medallion,
     tab_compare,
     tab_day,
     tab_eda,
@@ -364,6 +465,7 @@ if not db_connected:
 ) = st.tabs(
     [
         "📊 Vue d'ensemble",
+        "🏛️ Bronze / Silver / Gold",
         "⚖️ Comparaison des Modèles",
         "📅 Prédiction par Jour",
         "🔍 Dataset & EDA",
@@ -1328,3 +1430,247 @@ with tab_stream:
             "- `python -m src.streaming_pipeline`\n"
             "- `python simulate_stream.py`"
         )
+
+# ===========================================================================
+# TAB 8 : ARCHITECTURE MÉDAILLON (BRONZE / SILVER / GOLD)
+# ===========================================================================
+with tab_medallion:
+    st.subheader("Architecture Médaillon : Couches Bronze, Silver et Gold")
+    st.markdown(
+        "Vue structurée des trois couches Big Data du projet et de **tous les fichiers, "
+        "artefacts Parquet/JSON et tables PostgreSQL** rattachés à chaque niveau."
+    )
+
+    bronze_entries = [
+        {
+            "path": "Metro_Interstate_Traffic_Volume.csv",
+            "category": "Donnée brute",
+            "role": "Dataset source UCI ID 492 (48 204 observations horaires brutes)",
+        },
+        {
+            "path": "src/data_loader.py",
+            "category": "Script Ingestion",
+            "role": "Création SparkSession, schéma StructType strict et lecture CSV brute",
+        },
+        {
+            "path": "simulate_stream.py",
+            "category": "Script Streaming",
+            "role": "Générateur de micro-lots CSV bruts pour simuler l'arrivée en continu",
+        },
+        {
+            "path": "data/streaming_input",
+            "category": "Dossier brut flux",
+            "role": "Zone d'atterrissage des fichiers CSV bruts entrants (Structured Streaming)",
+        },
+        {
+            "path": "data/raw",
+            "category": "Dossier brut repli",
+            "role": "Stockage local de repli si téléchargement UCI automatique",
+        },
+    ]
+
+    silver_entries = [
+        {
+            "path": "src/preprocessing.py",
+            "category": "Script Transformation",
+            "role": "Nettoyage (temp <= 0 K), déduplication date_time, variables cycliques sin/cos, split 80/20",
+        },
+        {
+            "path": "src/exploration.py",
+            "category": "Script Qualité & EDA",
+            "role": "Contrôles de complétude, anomalies capteurs, statistiques et distributions",
+        },
+        {
+            "path": "data/processed/train.parquet",
+            "category": "Dataset Silver (Parquet)",
+            "role": "Jeu d'entraînement nettoyé & enrichi (80 % passé, sans fuite temporelle)",
+        },
+        {
+            "path": "data/processed/test.parquet",
+            "category": "Dataset Silver (Parquet)",
+            "role": "Jeu de test nettoyé & enrichi (20 % futur, évaluation chronologique)",
+        },
+        {
+            "path": "data/processed/test_stream_source_csv/part-00000.csv",
+            "category": "Source future préparée",
+            "role": "Observations futures chronologiques dédiées à la simulation streaming",
+        },
+    ]
+
+    gold_entries = [
+        {
+            "path": "src/traffic_prediction.py",
+            "category": "Script ML Régression",
+            "role": "Entraînement et prédiction du volume (LinearRegression, RandomForest, GBTRegressor)",
+        },
+        {
+            "path": "src/congestion_detection.py",
+            "category": "Script ML Classification",
+            "role": "Seuils q33/q66 et détection de congestion (Logistic, DecisionTree, RandomForest)",
+        },
+        {
+            "path": "src/evaluation.py",
+            "category": "Script Évaluation",
+            "role": "Calcul MAE, RMSE, R², Accuracy, Precision, Recall, F1 et matrices de confusion",
+        },
+        {
+            "path": "src/streaming_pipeline.py",
+            "category": "Script Temps Réel",
+            "role": "Inférence Spark Structured Streaming + écriture directe vers PostgreSQL",
+        },
+        {
+            "path": "src/database.py",
+            "category": "Couche Persistance",
+            "role": "Connecteur PostgreSQL (UPSERT, métriques ML, requêtes SQL BI)",
+        },
+        {
+            "path": "sql/init.sql",
+            "category": "Schéma SQL",
+            "role": "DDL automatique des tables Gold (traffic_observations, model_evaluations, analytics_artifacts)",
+        },
+        {
+            "path": "outputs/eda_summary.json",
+            "category": "Artefact Gold (JSON)",
+            "role": "Résumé EDA, quantiles et profils horaires agrégés",
+        },
+        {
+            "path": "outputs/regression_evaluation.json",
+            "category": "Artefact Gold (JSON)",
+            "role": "Scores comparatifs des modèles de régression",
+        },
+        {
+            "path": "outputs/classification_evaluation.json",
+            "category": "Artefact Gold (JSON)",
+            "role": "Scores comparatifs, seuils de congestion et matrices de confusion",
+        },
+        {
+            "path": "outputs/feature_importances.json",
+            "category": "Artefact Gold (JSON)",
+            "role": "Variables les plus influentes (Régression & Classification)",
+        },
+        {
+            "path": "outputs/split_metadata.json",
+            "category": "Artefact Gold (JSON)",
+            "role": "Volumétrie exacte du découpage chronologique Train / Test",
+        },
+        {
+            "path": "models/classification/congestion_thresholds.json",
+            "category": "Paramètre Gold (JSON)",
+            "role": "Seuils empiriques q33 / q66 appris sur train_df",
+        },
+        {
+            "path": "dashboard.py",
+            "category": "Restitution BI",
+            "role": "Interface Streamlit connectée aux tables Gold PostgreSQL",
+        },
+    ]
+
+    bronze_df, bronze_ok, bronze_bytes = inspect_layer_files(bronze_entries)
+    silver_df, silver_ok, silver_bytes = inspect_layer_files(silver_entries)
+    gold_df, gold_ok, gold_bytes = inspect_layer_files(gold_entries)
+
+    # Cartes visuelles des 3 couches
+    c_b, c_s, c_g = st.columns(3)
+    with c_b:
+        st.markdown(
+            f"""
+            <div class="medallion-card bronze-card">
+                <div class="medallion-badge" style="color:#FBBF24;">🥉 Couche 1 — BRONZE</div>
+                <div class="medallion-title">Données Brutes (Raw)</div>
+                <p class="medallion-desc">
+                    Ingestion fidèle du dataset CSV UCI 492 et des flux entrants sans altération.<br><br>
+                    <b>{bronze_ok}/{len(bronze_entries)}</b> éléments présents · <b>{_format_size(bronze_bytes)}</b>
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_s:
+        st.markdown(
+            f"""
+            <div class="medallion-card silver-card">
+                <div class="medallion-badge" style="color:#CBD5E1;">🥈 Couche 2 — SILVER</div>
+                <div class="medallion-title">Nettoyée & Enrichie</div>
+                <p class="medallion-desc">
+                    Déduplication horaire, correction capteurs, features calendaires/cycliques et split 80/20.<br><br>
+                    <b>{silver_ok}/{len(silver_entries)}</b> éléments présents · <b>{_format_size(silver_bytes)}</b>
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_g:
+        st.markdown(
+            f"""
+            <div class="medallion-card gold-card">
+                <div class="medallion-badge" style="color:#FDE047;">🥇 Couche 3 — GOLD</div>
+                <div class="medallion-title">Prédictions, KPI & PostgreSQL</div>
+                <p class="medallion-desc">
+                    Volumes prédits, alertes congestion, évaluations Spark ML et tables prêtes pour la BI.<br><br>
+                    <b>{gold_ok}/{len(gold_entries)}</b> éléments présents · <b>{_format_size(gold_bytes)}</b>
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.divider()
+
+    # Affichage détaillé des fichiers liés à chaque couche
+    st.markdown("### 📂 Fichiers et composants liés par couche")
+    selected_layer = st.radio(
+        "Inspecter en détail la couche :",
+        options=[
+            "🥉 Couche Bronze (Données brutes)",
+            "🥈 Couche Silver (Données préparées & Parquet)",
+            "🥇 Couche Gold (Modèles, PostgreSQL & Analytics)",
+            "📋 Tout afficher (Bronze + Silver + Gold)",
+        ],
+        horizontal=True,
+    )
+
+    if selected_layer.startswith("🥉") or selected_layer.startswith("📋"):
+        st.markdown("#### 🥉 Couche Bronze — Fichiers liés")
+        st.dataframe(bronze_df, use_container_width=True, hide_index=True)
+        if eda_data and eda_data.get("sample_rows"):
+            with st.expander("Aperçu des données brutes Bronze (schéma & 10 premières lignes via EDA)"):
+                st.dataframe(
+                    pd.DataFrame(eda_data["sample_rows"]).head(10),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+    if selected_layer.startswith("🥈") or selected_layer.startswith("📋"):
+        st.markdown("#### 🥈 Couche Silver — Fichiers liés")
+        st.dataframe(silver_df, use_container_width=True, hide_index=True)
+        train_pq = BASE_DIR / "data" / "processed" / "train.parquet"
+        test_pq = BASE_DIR / "data" / "processed" / "test.parquet"
+        if train_pq.is_file() and test_pq.is_file():
+            with st.expander("Métadonnées des fichiers Parquet Silver (colonnes & volumétrie)"):
+                train_meta = pq.read_metadata(train_pq)
+                test_meta = pq.read_metadata(test_pq)
+                silver_schema = pq.read_schema(train_pq)
+                s1_col, s2_col = st.columns(2)
+                s1_col.metric("Lignes train.parquet", f"{train_meta.num_rows:,}".replace(",", " "))
+                s2_col.metric("Lignes test.parquet", f"{test_meta.num_rows:,}".replace(",", " "))
+                st.dataframe(
+                    pd.DataFrame(
+                        [
+                            {"Colonne Silver": field.name, "Type Arrow": str(field.type)}
+                            for field in silver_schema
+                        ]
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+    if selected_layer.startswith("🥇") or selected_layer.startswith("📋"):
+        st.markdown("#### 🥇 Couche Gold — Fichiers liés & Tables PostgreSQL")
+        st.dataframe(gold_df, use_container_width=True, hide_index=True)
+
+        st.markdown("##### 🗄️ Tables Gold actives dans PostgreSQL")
+        pg_tables_df = pd.DataFrame(get_medallion_db_stats())
+        st.dataframe(pg_tables_df, use_container_width=True, hide_index=True)
+
+        with st.expander("Aperçu des enregistrements Gold dans PostgreSQL (`traffic_observations`)"):
+            st.dataframe(get_traffic_data(limit=15, ascending=False), use_container_width=True, hide_index=True)
